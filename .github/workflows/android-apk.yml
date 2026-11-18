@@ -1,0 +1,62 @@
+name: APK Android
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/android-apk.yml
+      - 'apps/**'
+      - 'packages/**'
+      - package.json
+      - package-lock.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Compilar e sincronizar
+        run: |
+          npm ci
+          npm run android:sync
+
+      - name: Gerar APK de teste
+        working-directory: apps/web/android
+        run: bash ./gradlew --no-daemon assembleDebug
+
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp apps/web/android/app/build/outputs/apk/debug/app-debug.apk Caroba-RPG.apk
+          tag="android-${GITHUB_SHA}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --latest
+          else
+            gh release create "$tag" Caroba-RPG.apk --target "$GITHUB_SHA" --latest \
+              --title "Caroba RPG para Android (${GITHUB_SHA:0:7})" \
+              --notes "APK de teste do commit $GITHUB_SHA, com assinatura de depuração."
+          fi
