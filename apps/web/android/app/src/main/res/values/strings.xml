@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Caroba RPG</string>
+    <string name="title_activity_main">Caroba RPG</string>
+    <string name="package_name">com.caroba.rpg</string>
+    <string name="custom_url_scheme">com.caroba.rpg</string>
+</resources>

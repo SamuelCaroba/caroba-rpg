@@ -1,0 +1,6 @@
+{
+  "name": "@caroba/dice-core", "version": "1.0.0", "private": true, "type": "module",
+  "exports": {".": "./src/index.ts"},
+  "scripts": {"typecheck": "tsc -p tsconfig.json"},
+  "dependencies": {"zod": "^4.1.5"}
+}

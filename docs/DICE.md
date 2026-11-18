@@ -1,0 +1,47 @@
+# Caroba Dice
+
+Rolador de dados independente, mobile-first e multissistema. Não usa login, servidor do Grid, APIs externas ou serviços pagos. O motor não depende de React.
+
+## Executar
+
+No diretório raiz:
+
+```powershell
+npm install
+npm run dice:build
+npm run dice:start
+```
+
+Abra `http://localhost:4175` no PC ou `http://IP-DO-PC:4175` no celular na mesma rede. Para desenvolvimento, `npm run dice:dev` abre a porta 5174. O Dice funciona sem internet enquanto o servidor de arquivos local estiver disponível. A versão compilada também registra um service worker e pode reabrir offline em origens seguras (HTTPS ou localhost) após a primeira visita. O Chrome em Android não permite service worker em uma origem HTTP de IP local; sem um APK ou HTTPS confiável, fechar o servidor do PC impede a reabertura no telefone. O Dice já é independente do Grid e sua distribuição como APK pode usar os arquivos de `apps/dice/dist`.
+
+Na primeira execução, **Clássico** já está ativo com d4, d6, d8, d10, d12, d20 e d100. Existem ainda os presets D20, Percentual e D6. A barra inferior do Dice tem **Mesa** (dados e controles), **Histórico** (rolagens persistidas e detalhes ao tocar) e **Arsenal** (atalhos de rolagens salvas). Toque num dado para rolar imediatamente. Quantidade e modificador podem ser ajustados nos botões ou digitados. O resultado mostra expressão, total e faces. Toque longo num dado abre edição e movimento; no modo de reorganização, segure e arraste. Os botões **Mover para cima/baixo** oferecem alternativa acessível.
+
+O menu ⋮ reúne presets, edição, criação, dados personalizados, reorganização, histórico, favoritas, configurações, exportação e importação. `Adicionar dado` cria uma definição nova; **Usar dado já criado** adiciona uma referência existente a outro preset. Nome, cor, visual e ícone de cada item podem variar por preset. Alterar os lados de um item cria uma definição separada, preservando os outros presets.
+
+No **Arsenal**, cada item salvo tem nome, ícone e até 16 linhas de dados. Toque no ícone para trocá-lo ou no desenho do dado para escolher outro tipo já criado. Cada linha possui quantidade e modificador; **Adicionar dado** combina linhas na mesma rolagem, com até 10.000 dados no total. Favoritos antigos com `NdX`, `NdX+Y` e `NdX-Y` continuam funcionando e podem ser editados nessa tela, sem `eval()`. Exemplos: `1d20+7`, `2d6+4`, `1d14000`. O histórico registra cada parte automaticamente no IndexedDB e pode ser repetido, removido ou limpo. O limite padrão é 500 entradas, ajustável de 20 a 5000 em Configurações. O navegador pode apagar dados locais quando o usuário limpa o armazenamento ou quando aplica políticas de espaço; use **Exportar presets** como backup. Configurações oferece uma solicitação opcional de armazenamento persistente quando o navegador permite.
+
+## Limites técnicos
+
+- Lados: **1 a 1.000.000.000**.
+- Quantidade: **1 a 10.000** por rolagem, incluindo 100d6.
+- Modificador: **-1.000.000.000 a +1.000.000.000**.
+- Presets: 1000; definições: 2000; itens por preset: 2000; favoritos: 2000.
+- Importação JSON: até 2 MB, com validação de esquema, IDs únicos, referências e expressões.
+
+O gerador usa `crypto.getRandomValues()` com rejeição de valores fora do maior múltiplo do número de lados contido em 32 bits. Assim o operador módulo não introduz viés. O parser retorna um termo tipado (`kind: 'single-die-term'`); futuras formas como `2d20kh1` ou somas de termos podem ser acrescentadas como novos nós sem executar texto como código.
+
+## Contrato público e arquivos
+
+```ts
+import { roll, rollDice, DiceEngine } from '@caroba/dice-core';
+
+roll('2d6+4');
+rollDice({ sides: 14000, quantity: 1, modifier: -20 });
+const engine = new DiceEngine();
+engine.roll('1d100');
+```
+
+`packages/dice-core/src/` contém motor, RNG, parser, validações, modelos, presets e importação/exportação. `DiceRepository` é o contrato de armazenamento; `apps/dice/src/storage.ts` implementa IndexedDB. Um APK pode implementar outro repositório sem mudar UI ou motor. `apps/dice/src/DieCard.tsx`, `main.tsx` e `style.css` são a interface; `public/sw.js`, manifesto e ícone dão suporte à instalação e cache offline em origem segura.
+
+`npm run dice:build` compila o Dice. `npm run typecheck` verifica todos os módulos. `npm test` executa testes do Grid e Dice, incluindo persistência em IndexedDB simulado. Ao abrir Dados dentro de uma sala, a interface oferece Só eu, Enviar para a mesa e Só GM. Só eu permanece local; os outros destinos pedem uma rolagem autoritativa ao servidor pelo aplicativo principal, que mantém o WebSocket fora do DiceEngine. O resultado também entra no histórico local já existente. A versão independente em /dice/ continua funcionando sem sala.
+

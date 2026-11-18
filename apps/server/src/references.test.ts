@@ -1,0 +1,82 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { Store } from './db';
+import { inspectReferenceUpload, MAX_IMAGE_BYTES, ReferenceService } from './references';
+
+const pdf=Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\nstartxref\n0\n%%EOF');
+describe('biblioteca da campanha',()=>{
+  let directory:string,store:Store,references:ReferenceService,campaignId:string;
+  beforeEach(()=>{directory=mkdtempSync(join(tmpdir(),'caroba-ref-'));store=new Store(join(directory,'caroba.sqlite'));references=new ReferenceService(store,directory);campaignId=store.createCampaign('Campanha').id;});
+  afterEach(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
+  it('aceita PDF/imagem reais e recusa MIME, extensão, tamanho e traversal',async()=>{
+    const image=await sharp({create:{width:2,height:2,channels:4,background:'#ffffff'}}).png().toBuffer();
+    expect((await inspectReferenceUpload(pdf,'application/pdf','regras.pdf')).mimeType).toBe('application/pdf');
+    expect((await inspectReferenceUpload(image,'image/png','mapa.png')).mimeType).toBe('image/png');
+    const map=await references.create(campaignId,{name:'Mapa',category:'Mapas',visibility:'all',filename:'mapa.png',mime:'image/png'},image);
+    expect(references.content(map.id)?.file.mimeType).toBe('image/png');
+    expect(references.addQuick(campaignId,{name:'Mapa do mundo',fileId:map.id,page:null}).page).toBeNull();
+    expect(()=>references.addQuick(campaignId,{name:'Mapa errado',fileId:map.id,page:2})).toThrow('Página só');
+    await expect(inspectReferenceUpload(pdf,'image/png','mapa.png')).rejects.toThrow();
+    await expect(inspectReferenceUpload(pdf,'application/pdf','../../regras.pdf')).rejects.toThrow('Nome de arquivo');
+    await expect(inspectReferenceUpload(pdf,'application/pdf','regras.png')).rejects.toThrow('Extensão');
+    await expect(inspectReferenceUpload(Buffer.alloc(MAX_IMAGE_BYTES+1),'image/png','mapa.png')).rejects.toThrow('limite');
+  });
+  it('guarda Markdown UTF-8 e recusa conteúdo binário ou extensão falsa',async()=>{
+    const markdown=Buffer.from('# Regras\n\n- Iniciativa livre\n');
+    const file=await references.create(campaignId,{name:'Regras',category:'Regras',visibility:'all',filename:'regras.md',mime:'text/markdown'},markdown);
+    expect(file.mimeType).toBe('text/markdown');
+    expect(references.catalog(campaignId,false).files.map(entry=>entry.id)).toContain(file.id);
+    expect(references.file(file.id)?.size).toBe(markdown.length);
+    await expect(inspectReferenceUpload(Buffer.from([0,1,2]),'text/markdown','regras.md')).rejects.toThrow('Markdown');
+    await expect(inspectReferenceUpload(markdown,'text/markdown','regras.pdf')).rejects.toThrow('Extensão');
+  });
+  it('reconhece JPG, JPEG e WebP pelo conteúdo real',async()=>{
+    const base=sharp({create:{width:2,height:2,channels:4,background:'#ffffff'}});
+    const jpeg=await base.clone().jpeg().toBuffer();
+    const webp=await base.clone().webp().toBuffer();
+    expect((await inspectReferenceUpload(jpeg,'image/jpeg','foto.jpg')).mimeType).toBe('image/jpeg');
+    expect((await inspectReferenceUpload(jpeg,'image/jpeg','foto.jpeg')).mimeType).toBe('image/jpeg');
+    expect((await inspectReferenceUpload(webp,'image/webp','foto.webp')).mimeType).toBe('image/webp');
+    await expect(inspectReferenceUpload(webp,'image/jpeg','foto.jpg')).rejects.toThrow();
+  });
+  it('cria pastas na coleção, valida campanha e preserva arquivos ao excluir',async()=>{
+    const folder=references.addFolder(campaignId,'Personagens');
+    const second=store.createCampaign('Outra').id;
+    const file=await references.create(campaignId,{name:'Ficha',category:'Documentos',folderId:folder.id,visibility:'all',filename:'ficha.pdf',mime:'application/pdf'},pdf);
+    expect(file.folderId).toBe(folder.id);
+    expect(references.catalog(campaignId,false).folders).toContainEqual(folder);
+    await expect(references.create(second,{name:'Invasão',category:'Outros',folderId:folder.id,visibility:'all',filename:'invasao.pdf',mime:'application/pdf'},pdf)).rejects.toThrow('Pasta fora');
+    const secret=references.addFolder(campaignId,'Segredos');
+    expect(references.catalog(campaignId,false).folders?.some(item=>item.id===secret.id)).toBe(false);
+    references.renameFolder(folder.id,'Heróis');
+    expect(references.catalog(campaignId,false).folders?.[0].name).toBe('Heróis');
+    references.removeFolder(folder.id);
+    expect(references.file(file.id)?.folderId).toBeNull();
+    expect(references.catalog(campaignId,false).files).toHaveLength(1);
+    store.close();store=new Store(join(directory,'caroba.sqlite'));references=new ReferenceService(store,directory);
+    expect(references.catalog(campaignId,true).folders?.map(item=>item.name)).toEqual(['Segredos']);
+  });
+  it('filtra arquivo só GM, salva atalhos/página/ordem, remove vínculos e persiste após reinício',async()=>{
+    const first=await references.create(campaignId,{name:'Condições',category:'Regras',visibility:'all',filename:'condicoes.pdf',mime:'application/pdf'},pdf);
+    const secret=await references.create(campaignId,{name:'Segredo',category:'Pistas',visibility:'gm',filename:'segredo.pdf',mime:'application/pdf'},pdf);
+    expect('storageName' in first).toBe(false);
+    expect(references.catalog(campaignId,false).files.map(file=>file.id)).toEqual([first.id]);
+    expect(references.catalog(campaignId,true).files).toHaveLength(2);
+    const shortcut=references.addQuick(campaignId,{name:'Condições',fileId:first.id,page:7});
+    const another=references.addQuick(campaignId,{name:'Início',fileId:first.id,page:1});
+    references.addQuick(campaignId,{name:'Atalho secreto',fileId:secret.id,page:1});
+    expect(references.catalog(campaignId,false).quicks[0].page).toBe(7);
+    const secretQuick=references.catalog(campaignId,true).quicks.find(item=>item.fileId===secret.id)!;
+    references.reorder(campaignId,[another.id,shortcut.id,secretQuick.id]);
+    expect(references.catalog(campaignId,false).quicks.map(item=>item.id)).toEqual([another.id,shortcut.id]);
+    expect(()=>references.addQuick(campaignId,{name:'Fora',fileId:secret.id,page:-1})).toThrow('Página');
+    const replaced=await references.replace(first.id,'condicoes.pdf','application/pdf',Buffer.from('%PDF-1.5\n%%EOF'),1);
+    expect(replaced.version).toBe(2);expect(replaced.hash).not.toBe(first.hash);
+    store.close();store=new Store(join(directory,'caroba.sqlite'));references=new ReferenceService(store,directory);
+    expect(references.file(first.id)?.version).toBe(2);expect(references.catalog(campaignId,false).quicks).toHaveLength(2);
+    references.remove(first.id);expect(references.catalog(campaignId,false).quicks).toHaveLength(0);
+  });
+});

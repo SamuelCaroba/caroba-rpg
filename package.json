@@ -1,0 +1,27 @@
+{
+  "name": "caroba-rpg",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "predev": "npm run dice:build",
+    "dev": "concurrently -n server,web -c green,cyan \"npm run dev -w @caroba/server\" \"npm run dev -w @caroba/web\"",
+    "build": "npm run build -w @caroba/dice && npm run build -w @caroba/web && npm run typecheck -w @caroba/server",
+    "android:sync": "npm run build && npm exec -w @caroba/web -- cap sync android",
+    "start": "npm run start -w @caroba/server",
+    "dice:dev": "npm run dev -w @caroba/dice",
+    "dice:build": "npm run build -w @caroba/dice",
+    "dice:start": "npm run start -w @caroba/dice",
+    "test": "vitest run",
+    "typecheck": "npm run typecheck -w @caroba/server && npm run typecheck -w @caroba/web && npm run typecheck -w @caroba/dice-core && npm run typecheck -w @caroba/sheet-core && npm run typecheck -w @caroba/dice"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "jsdom": "^30.1.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
