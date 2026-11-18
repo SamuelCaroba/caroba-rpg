@@ -57,3 +57,9 @@ O d4 tem uma face principal assimétrica. O d10 e o par percentil compartilham a
 Os especiais têm uma face frontal larga. A partir de um milhão de lados, a silhueta passa de oito para dez arestas. Múltiplos exatos de milhão usam M e um bilhão usa G na gravação. O rótulo padrão do cartão mantém o valor por extenso em algarismos.
 
 Para repetir a verificação dos componentes, execute `npm test -- apps/dice`. Para levar a versão web ao projeto Android, execute `npm run android:sync`.
+
+### Posição dos numerais
+
+[Comparação em larguras de 320 e 390 px](dados-numerais-mobile.png)
+
+Cada gravação revisada referencia um polígono de `diceFlatModels.ts`. A posição parte do centroide de área, com ajustes para centralizar o desenho do número e dar folga ao traço. Os triângulos laterais frontais do d20 acomodam o 2 e o 14. A escala foi reduzida apenas no 20 central e no 3 da face estreita do d8.

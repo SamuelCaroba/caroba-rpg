@@ -6,8 +6,8 @@ import { DiceArt3D } from './DiceArt3D';
 const glyphs:Record<string,string>={none:'',spark:'✦',star:'★',bolt:'ϟ',moon:'☾',skull:'☠',sun:'☀',heart:'♥',shield:'⬟',flame:'♨'};
 const traditional=[4,6,8,10,12,20,100];
 function NumberOnFace({number}:{number:FlatNumber}){
-  const [value,x,y,small,rotation]=number;
-  return <text className={small?'art-number minor':'art-number'} x={x} y={y} transform={rotation?`rotate(${rotation} ${x} ${y})`:undefined}>{value}</text>;
+  const [value, face, x, y, small, rotation, fontSize] = number;
+  return <text className={small?'art-number minor':'art-number'} data-face-index={face} style={fontSize ? {fontSize} : undefined} x={x} y={y} transform={rotation?`rotate(${rotation} ${x} ${y})`:undefined}>{value}</text>;
 }
 function FlatDie({sides,id,numbers}:{sides:number;id:string;numbers?:FlatNumber[]}){
   const model=flatDiceModels[sides];
@@ -62,8 +62,8 @@ export function DiceArt({sides,color,icon,visual,appearance}:{sides:number;color
   return <svg className={`die-face die-${custom?'generic':'classic'} die-2d`} viewBox="0 0 120 124" aria-hidden="true" style={{'--die-color':color} as CSSProperties}>
     <ellipse className="art-shadow" cx="60" cy="116" rx="35" ry="3"/>
     {custom ? <SpecialDie sides={sides}/> : sides===100 ? <>
-      <g transform="translate(78 41) rotate(14) scale(.65) translate(-60 -60)"><FlatDie sides={10} id={`${id}-tens`} numbers={[["00",57,43],["20",86,78,true,21],["70",33,78,true,-21]]}/></g>
-      <g transform="translate(41 78) rotate(-10) scale(.66) translate(-60 -60)"><FlatDie sides={10} id={`${id}-units`} numbers={[["0",57,43],["3",33,78,true,-21],["7",86,78,true,21]]}/></g>
+      <g transform="translate(78 41) rotate(14) scale(.65) translate(-60 -60)"><FlatDie sides={10} id={`${id}-tens`} numbers={[["00",0,57,43],["20",4,86,78,true,21],["70",3,33,78,true,-21]]}/></g>
+      <g transform="translate(41 78) rotate(-10) scale(.66) translate(-60 -60)"><FlatDie sides={10} id={`${id}-units`} numbers={[["0",0,57,43],["3",3,33,78,true,-21],["7",4,86,78,true,21]]}/></g>
     </>:<FlatDie sides={sides} id={id}/>}
     {glyphs[icon]&&<text className="art-icon" x="60" y="106">{glyphs[icon]}</text>}
   </svg>;
