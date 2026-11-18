@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { DiceLibrary, MAX_MODIFIER, MAX_QUANTITY, MAX_SIDES, newId, parseExpression, parsePresetBundle, validateDiceInput, type DiceInput, type DiceRepository, type DiceState, type FavoriteRoll, type HistoryEntry, type PresetDie, type RollResult } from '@caroba/dice-core';
+import { DiceLibrary, MAX_MODIFIER, MAX_QUANTITY, MAX_SIDES, newId, parseExpression, parsePresetBundle, validateDiceInput, type DiceInput, type DicePreset, type DiceRepository, type DiceState, type FavoriteRoll, type HistoryEntry, type PresetDie, type RollResult } from '@caroba/dice-core';
 import { IndexedDbDiceRepository } from './storage';
 import { ArsenalBoundary } from './ArsenalBoundary';
 import { DieCard } from './DieCard';
@@ -20,8 +20,11 @@ type DieFormState={sides:string;name:string;color:string;appearance:DiceAppearan
 const emptyDie:DieFormState={sides:'',name:'',color:'#55595b',appearance:'generic'};
 
 class MemoryDiceRepository implements DiceRepository {
-  async load():Promise<DiceState|null>{return null;}
-  async save():Promise<void>{}
+  private state:DiceState|null=null;
+  async load(){return this.state;}
+  async update(apply:(current:DiceState|null)=>DiceState){
+    return this.state=apply(this.state);
+  }
 }
 
 // Start reading saved dice while React mounts; never show or save temporary defaults.
@@ -33,6 +36,7 @@ const startupLibrary=DiceLibrary.create(startupRepository)
 function App(){
   const library=useRef<DiceLibrary|null>(null),fileInput=useRef<HTMLInputElement|null>(null),menuButton=useRef<HTMLButtonElement|null>(null);
   const repository=useRef(startupRepository);
+  const editedDicePreset=useRef<DicePreset|null>(null);
   const imageInput=useRef<HTMLInputElement|null>(null);
   const [chosenImage,setChosenImage]=useState<File|null>(null);
   const [imagePreview,setImagePreview]=useState<string|null>(null);
@@ -114,17 +118,24 @@ function App(){
   function repeatRoll(entry:HistoryEntry){const repeated=run(()=>library.current!.repeatHistory(entry.id));if(repeated)setResult(repeated);}
   sheetRollHandler.current=(expression,label,destination)=>{setScreen('dice');try{dispatchRoll(destination,roomConnectedRef.current,()=>{const entry=run(()=>library.current!.rollExpression(expression,label));if(entry)setResult(entry);},()=>{const parsed=parseExpression(expression);requestRoomRoll([{sides:parsed.sides,quantity:parsed.quantity,modifier:parsed.modifier}],label,destination as 'table'|'gm');});}catch(e){setError(message(e));}};
   function openAdd(){setChosenImage(null);setDieForm({...emptyDie});setDialog('addDie');setMenu(false);}
-  function openEdit(id:string){const item=active?.dice.find(d=>d.id===id),die=state?.definitions.find(d=>d.id===item?.definitionId);if(!item||!die)return;setChosenImage(null);setItemId(id);setDieForm({sides:String(die.sides),name:item.name??die.name,color:dieColor(item,die),appearance:appearanceForDie(item,die),imageId:item.imageId});setDialog('editDie');}
+  function openEdit(id:string){
+    const item=active?.dice.find(d=>d.id===id),die=state?.definitions.find(d=>d.id===item?.definitionId);
+    if(!active||!item||!die)return;
+    editedDicePreset.current=active;
+    setChosenImage(null);setItemId(id);setDieForm({sides:String(die.sides),name:item.name??die.name,color:dieColor(item,die),appearance:appearanceForDie(item,die),imageId:item.imageId});setDialog('editDie');
+  }
   function openOptions(id:string){setItemId(id);setDialog('options');}
   async function saveDie(){
     if(dialog==='addDie'){if(apply(()=>library.current!.addDie({sides:Number(dieForm.sides)}))){setDialog(null);setReorder(false);}return;}
+    const preset=editedDicePreset.current;
+    if(!preset)return;
     try{
       setError('');let imageId=dieForm.imageId??null;
-      const previousImageId=selectedItem?.imageId;
+      const previousImageId=preset.dice.find(item=>item.id===itemId)?.imageId;
       if(chosenImage){imageId=newId();await repository.current.saveImage(imageId,chosenImage);}
-      library.current!.editItem(itemId,{name:dieForm.name,color:dieForm.color,appearance:dieForm.appearance,imageId,visual:dieForm.appearance==='generic'?'card':'facet',icon:'none'});
+      library.current!.editItem(itemId,{name:dieForm.name,color:dieForm.color,appearance:dieForm.appearance,imageId,visual:dieForm.appearance==='generic'?'card':'facet',icon:'none'},preset);
       await library.current!.flush();
-      if(previousImageId&&previousImageId!==imageId&&!library.current!.getState().presets.some(preset=>preset.dice.some(item=>item.imageId===previousImageId)))await repository.current.deleteImage(previousImageId);
+      if(previousImageId&&previousImageId!==imageId)await repository.current.deleteImage(previousImageId);
       setDialog(null);setChosenImage(null);setReorder(false);
     }catch(e){setError(message(e));}
   }
@@ -136,7 +147,7 @@ function App(){
   function menuAction(action:()=>void){setMenu(false);action();}
   if(startupError)return <main className="startup"><h1>Caroba Dice</h1><p>{startupError}</p><p>Confira se o navegador permite armazenamento local e recarregue a página.</p></main>;
   if(!state||!active)return <div className={`dice-app ${window.parent!==window?'embedded':''}`} aria-busy="true" aria-label="Preparando Dice"><header className="app-header"><div className="brand-copy"><strong>CAROBA DICE</strong><span>Clássico · toque e role</span></div><button className="header-menu" aria-label="Abrir menu" disabled>⋮</button></header></div>;
-  if(editingFavorite)return <div className={`dice-app ${window.parent!==window?'embedded':''}`}><ArsenalBoundary onReset={()=>{setEditingFavorite(null);setScreen('favorites');}}><ArsenalEditor key={editingFavorite==='new'?'new':editingFavorite.id} favorite={editingFavorite==='new'?undefined:editingFavorite} definitions={state.definitions} onBack={()=>setEditingFavorite(null)} onSave={input=>{if(apply(()=>library.current!.saveArsenalItem(input)))setEditingFavorite(null);}}/></ArsenalBoundary>{error&&<button className="error-toast" role="alert" onClick={()=>setError('')}>{error} ×</button>}</div>;
+  if(editingFavorite)return <div className={`dice-app ${window.parent!==window?'embedded':''}`}><ArsenalBoundary onReset={()=>{setEditingFavorite(null);setScreen('favorites');}}><ArsenalEditor key={editingFavorite==='new'?'new':editingFavorite.id} favorite={editingFavorite==='new'?undefined:editingFavorite} definitions={state.definitions} onBack={()=>setEditingFavorite(null)} onSave={input=>{if(apply(()=>library.current!.saveArsenalItem(input,editingFavorite==='new'?undefined:editingFavorite)))setEditingFavorite(null);}}/></ArsenalBoundary>{error&&<button className="error-toast" role="alert" onClick={()=>setError('')}>{error} ×</button>}</div>;
   return <div className={`dice-app ${window.parent!==window?'embedded':''}`}>
     <header className="app-header"><div className="brand-copy"><strong>CAROBA DICE</strong><span>{screen==='dice'?`${active.name} · toque e role`:screen==='history'?'Suas rolagens':'Rolagens salvas'}</span></div>{window.parent!==window&&<button className="back-to-rpg" onClick={()=>window.parent.postMessage({source:'caroba-dice',type:'back'},location.origin)}>← Mesa RPG</button>}<button ref={menuButton} className="header-menu" aria-label="Abrir menu" aria-expanded={menu} onClick={()=>{const rect=menuButton.current?.getBoundingClientRect();if(rect)setMenuPosition({top:rect.bottom+4,left:Math.max(8,Math.min(window.innerWidth-268,rect.left+rect.width/2-130))});setMenu(!menu);}}>⋮</button></header>
     {menu&&<><button className="menu-shade" aria-label="Fechar menu" onClick={()=>setMenu(false)}/><nav className="menu-list" style={menuPosition} aria-label="Menu do Dice">

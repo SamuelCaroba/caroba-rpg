@@ -19,9 +19,27 @@ export class IndexedDbDiceRepository implements DiceRepository {
     const db=await this.db();
     return new Promise((resolve,reject)=>{const tx=db.transaction('state','readonly'),request=tx.objectStore('state').get('main');request.onsuccess=()=>{try{resolve(request.result===undefined?null:parseStoredState(request.result));}catch(e){reject(e);}};request.onerror=()=>reject(request.error||Error('Falha ao ler dados locais.'));});
   }
-  async save(state:DiceState):Promise<void>{
+  async update(apply:(current:DiceState|null)=>DiceState):Promise<DiceState>{
     const db=await this.db();
-    return new Promise((resolve,reject)=>{const tx=db.transaction('state','readwrite');tx.objectStore('state').put(state,'main');tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||Error('Falha ao salvar dados locais.'));tx.onabort=()=>reject(tx.error||Error('Gravação local cancelada.'));});
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction('state','readwrite');
+      const store=tx.objectStore('state');
+      const request=store.get('main');
+      let next:DiceState;
+      let failure:unknown;
+      request.onsuccess=()=>{
+        try{
+          const current=request.result===undefined?null:parseStoredState(request.result);
+          next=apply(current);
+          if(next!==current)store.put(next,'main');
+        }catch(error){
+          failure=error;
+          tx.abort();
+        }
+      };
+      tx.oncomplete=()=>resolve(next);
+      tx.onabort=()=>reject(failure??tx.error??Error('Gravação local cancelada.'));
+    });
   }
   async saveImage(id:string,image:Blob):Promise<void>{
     const db=await this.db();
@@ -33,6 +51,23 @@ export class IndexedDbDiceRepository implements DiceRepository {
   }
   async deleteImage(id:string):Promise<void>{
     const db=await this.db();
-    return new Promise((resolve,reject)=>{const tx=db.transaction('die-images','readwrite');tx.objectStore('die-images').delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||Error('Falha ao remover imagem local.'));});
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction(['state','die-images'],'readwrite');
+      const request=tx.objectStore('state').get('main');
+      let failure:unknown;
+      request.onsuccess=()=>{
+        try{
+          const current=request.result===undefined?null:parseStoredState(request.result);
+          if(!current?.presets.some(preset=>preset.dice.some(item=>item.imageId===id))){
+            tx.objectStore('die-images').delete(id);
+          }
+        }catch(error){
+          failure=error;
+          tx.abort();
+        }
+      };
+      tx.oncomplete=()=>resolve();
+      tx.onabort=()=>reject(failure??tx.error??Error('Falha ao remover imagem local.'));
+    });
   }
 }

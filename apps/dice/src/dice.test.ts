@@ -12,9 +12,86 @@ class MemoryRepository implements DiceRepository {
   data:DiceState|null=null;
   saves=0;
   async load(){return this.data?structuredClone(this.data):null;}
-  async save(state:DiceState){this.saves++;this.data=structuredClone(state);}
+  async update(apply:(current:DiceState|null)=>DiceState){
+    this.saves++;
+    this.data=structuredClone(apply(this.data));
+    return structuredClone(this.data);
+  }
 }
 const name=()=>`caroba-test-${crypto.randomUUID()}`;
+
+describe.each(['memória','IndexedDB'])('concorrência no Dice (%s)',kind=>{
+  function openLibraries(){
+    const db=name(),memory=new MemoryRepository();
+    return ()=>DiceLibrary.create(kind==='memória'?memory:new IndexedDbDiceRepository(fakeIndexedDB,db));
+  }
+
+  it('preserva uma única entrada por rolagem, inclusive na primeira abertura concorrente',async()=>{
+    const open=openLibraries();
+    const [first,second]=await Promise.all([open(),open()]);
+    expect(first.getState().activePresetId).toBe(second.getState().activePresetId);
+    const d4=first.rollExpression('1d4'),d6=second.rollExpression('1d6');
+    await Promise.all([first.flush(),second.flush()]);
+    await Promise.all([first.flush(),second.flush()]);
+    const {history}=(await open()).getState();
+    expect(history.map(entry=>entry.id).sort()).toEqual([d4.id,d6.id].sort());
+  });
+
+  it('mantém exclusões e aplica o limite salvo às rolagens de uma aba antiga',async()=>{
+    const open=openLibraries(),first=await open();
+    for(let i=0;i<25;i++)first.rollExpression('1d4');
+    await first.flush();
+    const second=await open();
+    first.clearHistory();
+    first.setSettings({historyLimit:20});
+    await first.flush();
+    const afterClear=Array.from({length:23},()=>second.rollExpression('1d6').id);
+    await second.flush();
+    expect((await open()).getState().history.map(entry=>entry.id)).toEqual(afterClear.slice(-20).reverse());
+    const third=await open();
+    second.removeHistory(afterClear.at(-1)!);
+    await second.flush();
+    const newRoll=third.rollExpression('1d8');
+    await third.flush();
+    expect((await open()).getState().history.map(entry=>entry.id)).toEqual([newRoll.id,...afterClear.slice(-20,-1).reverse()]);
+  });
+
+  it('rejeita edição de preset e Arsenal em conflito e salva a rolagem do mesmo lote',async()=>{
+    const open=openLibraries(),first=await open();
+    const preset=first.getState().activePresetId;
+    const oldFavorite=first.addFavorite('Espada','1d6');
+    await first.flush();
+    const second=await open();
+    first.renamePreset(preset,'Preset salvo');
+    first.editFavorite(oldFavorite,'Espada salva','1d8');
+    await first.flush();
+    second.renamePreset(preset,'Preset antigo');
+    second.saveArsenalItem({id:oldFavorite,name:'Espada antiga',icon:'sword',terms:[{sides:20,quantity:1,modifier:0}]});
+    const roll=second.rollExpression('1d6');
+    await expect(second.flush()).rejects.toThrow('A versão salva foi mantida');
+    const saved=(await open()).getState();
+    expect(saved.presets.find(p=>p.id===preset)?.name).toBe('Preset salvo');
+    expect(saved.favorites[0]).toMatchObject({id:oldFavorite,name:'Espada salva',expression:'1d8'});
+    expect(saved.history.map(entry=>entry.id)).toEqual([roll.id]);
+    expect(second.getState()).toEqual(saved);
+  });
+
+  it('mantém edições em itens diferentes e não recria um favorito removido',async()=>{
+    const open=openLibraries(),first=await open();
+    const removed=first.addFavorite('Espada','1d6');
+    await first.flush();
+    const second=await open();
+    first.removeFavorite(removed);
+    const firstPreset=first.createPreset('Mesa A');
+    await first.flush();
+    const secondPreset=second.createPreset('Mesa B');
+    second.editFavorite(removed,'Espada antiga','1d20');
+    await expect(second.flush()).rejects.toThrow('favorito');
+    const saved=(await open()).getState();
+    expect(saved.presets.map(p=>p.id)).toEqual(expect.arrayContaining([firstPreset,secondPreset]));
+    expect(saved.favorites).toEqual([]);
+  });
+});
 
 describe('DiceEngine e parser',()=>{
   it('d20 fica sempre entre 1 e 20',()=>{const engine=new DiceEngine();for(let i=0;i<500;i++){const face=engine.roll('1d20').rolls[0];expect(face).toBeGreaterThanOrEqual(1);expect(face).toBeLessThanOrEqual(20);}});
@@ -28,6 +105,40 @@ describe('DiceEngine e parser',()=>{
   it('rejeita expressões inválidas sem eval',()=>{for(const value of ['2d6+1d8','2d20kh1','0d6','1d0','1d6++3','1d6;alert(1)','10001d6'])expect(()=>parseExpression(value)).toThrow();});
 });
 describe('biblioteca e IndexedDB',()=>{
+  it('abre o banco versão 1 com estado sem metadados e preserva seus dados ao gravar',async()=>{
+    const db=name();
+    const seed=await DiceLibrary.create(new MemoryRepository());
+    const oldRoll=seed.rollExpression('1d4');
+    const oldFavorite=seed.addFavorite('Espada','1d6');
+    const legacy=fakeIndexedDB.open(db,1);
+    await new Promise<void>((resolve,reject)=>{
+      legacy.onupgradeneeded=()=>legacy.result.createObjectStore('state').put(seed.getState(),'main');
+      legacy.onsuccess=()=>{legacy.result.close();resolve();};
+      legacy.onerror=()=>reject(legacy.error);
+    });
+    const library=await DiceLibrary.create(new IndexedDbDiceRepository(fakeIndexedDB,db));
+    const newRoll=library.rollExpression('1d6');
+    await library.flush();
+    const saved=await new IndexedDbDiceRepository(fakeIndexedDB,db).load();
+    expect(saved?.history.map(entry=>entry.id)).toEqual([newRoll.id,oldRoll.id]);
+    expect(saved?.favorites[0]?.id).toBe(oldFavorite);
+  });
+  it('retoma uma gravação abortada sem perder a ação nem duplicar a rolagem',async()=>{
+    const repo=new IndexedDbDiceRepository(fakeIndexedDB,name());
+    const library=await DiceLibrary.create(repo);
+    const update=repo.update.bind(repo);
+    repo.update=apply=>update(current=>{
+      apply(current);
+      throw Error('Falha de teste');
+    });
+    const roll=library.rollExpression('1d4');
+    await expect(library.flush()).rejects.toThrow('Falha de teste');
+    expect((await repo.load())?.history).toEqual([]);
+    repo.update=update;
+    await library.flush();
+    await library.flush();
+    expect((await repo.load())?.history.map(entry=>entry.id)).toEqual([roll.id]);
+  });
   it('persiste dado customizado e preset após reiniciar',async()=>{
     const db=name(),repo=new IndexedDbDiceRepository(fakeIndexedDB,db),first=await DiceLibrary.create(repo);
     const presetId=first.createPreset('Meu Sistema');first.addDie({sides:14000,name:'Cientista',color:'#abcdef',icon:'star'});await first.flush();

@@ -4,9 +4,9 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { initialDiceState, type DiceState } from '@caroba/dice-core';
 
-const storage=vi.hoisted(()=>({load:vi.fn(),save:vi.fn(),loadImage:vi.fn()}));
+const storage=vi.hoisted(()=>({load:vi.fn(),update:vi.fn(),loadImage:vi.fn()}));
 vi.mock('./storage',()=>({IndexedDbDiceRepository:class{
-  load=storage.load;save=storage.save;loadImage=storage.loadImage;
+  load=storage.load;update=storage.update;loadImage=storage.loadImage;
 }}));
 afterEach(()=>{document.body.innerHTML='';vi.unstubAllGlobals();vi.resetModules();vi.clearAllMocks();});
 
@@ -24,10 +24,10 @@ it('mostra o cabeçalho durante a leitura e restaura a ordem salva sem gravar da
   expect(host.querySelector('[aria-busy="true"]')).toBeTruthy();
   expect(host.querySelector('[role="button"]')).toBeNull();
   expect(storage.load).toHaveBeenCalledTimes(1);
-  expect(storage.save).not.toHaveBeenCalled();
+  expect(storage.update).not.toHaveBeenCalled();
   await act(async()=>{finish(saved);});
   expect(host.querySelector('[aria-busy="true"]')).toBeNull();
   expect(host.querySelector('[role="button"]')?.getAttribute('aria-label')).toContain('d100');
-  expect(storage.save).not.toHaveBeenCalled();
+  expect(storage.update).not.toHaveBeenCalled();
   expect(host.querySelectorAll('nav.bottom-nav')).toHaveLength(1);
 });
