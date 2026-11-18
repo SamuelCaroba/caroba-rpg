@@ -63,3 +63,9 @@ Para repetir a verificação dos componentes, execute `npm test -- apps/dice`. P
 [Comparação em larguras de 320 e 390 px](dados-numerais-mobile.png)
 
 Cada gravação revisada referencia um polígono de `diceFlatModels.ts`. A posição parte do centroide de área, com ajustes para centralizar o desenho do número e dar folga ao traço. Os triângulos laterais frontais do d20 acomodam o 2 e o 14. A escala foi reduzida apenas no 20 central e no 3 da face estreita do d8.
+
+### Dados 3D
+
+[Prévia ampliada](dados-3d-ampliados.png) · [Grade em 390 px](dados-3d-celular.png) · [Comparação lado a lado](dados-3d-comparacao.png)
+
+Os dados d4, d6, d8, d10, d12 e d20 usam projeções de sólidos convexos, com uma gravação por face visível. O gerador calcula a posição e o tamanho de cada gravação a partir dos vértices projetados. Para atualizar as coordenadas, execute `node scripts/generate-dice-geometry-3d.mjs` na raiz.
