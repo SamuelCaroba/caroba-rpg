@@ -45,3 +45,27 @@ engine.roll('1d100');
 
 `npm run dice:build` compila o Dice. `npm run typecheck` verifica todos os módulos. `npm test` executa testes do Grid e Dice, incluindo persistência em IndexedDB simulado. Ao abrir Dados dentro de uma sala, a interface oferece Só eu, Enviar para a mesa e Só GM. Só eu permanece local; os outros destinos pedem uma rolagem autoritativa ao servidor pelo aplicativo principal, que mantém o WebSocket fora do DiceEngine. O resultado também entra no histórico local já existente. A versão independente em /dice/ continua funcionando sem sala.
 
+
+## Arte dos dados 2D
+
+![Comparação dos nove dados na mesma escala](dados-antes-depois.png)
+
+A coluna da esquerda foi renderizada com o componente do commit `6128ae7`. A direita usa os mesmos tipos de dado e a nova paleta padrão. As duas colunas usam fundo e escala iguais.
+
+O d4 tem uma face principal assimétrica. O d10 e o par percentil compartilham a nova malha de faces em pipa. Os sete clássicos usam uma fonte serifada, luz do alto à esquerda, borda lapidada e sombra de contato. A textura de ruído foi removida. A Mesa e o Arsenal consultam a mesma paleta para as definições padrão.
+
+Os especiais têm uma face frontal larga. A partir de um milhão de lados, a silhueta passa de oito para dez arestas. Múltiplos exatos de milhão usam M e um bilhão usa G na gravação. O rótulo padrão do cartão mantém o valor por extenso em algarismos.
+
+Para repetir a verificação dos componentes, execute `npm test -- apps/dice`. Para levar a versão web ao projeto Android, execute `npm run android:sync`.
+
+### Posição dos numerais
+
+[Comparação em larguras de 320 e 390 px](dados-numerais-mobile.png)
+
+Cada gravação revisada referencia um polígono de `diceFlatModels.ts`. A posição parte do centroide de área, com ajustes para centralizar o desenho do número e dar folga ao traço. Os triângulos laterais frontais do d20 acomodam o 2 e o 14. A escala foi reduzida apenas no 20 central e no 3 da face estreita do d8.
+
+### Dados 3D
+
+[Prévia ampliada](dados-3d-ampliados.png) · [Grade em 390 px](dados-3d-celular.png) · [Comparação lado a lado](dados-3d-comparacao.png)
+
+Os dados d4, d6, d8, d10, d12 e d20 usam projeções de sólidos convexos, com uma gravação por face visível. O gerador calcula a posição e o tamanho de cada gravação a partir dos vértices projetados. Para atualizar as coordenadas, execute `node scripts/generate-dice-geometry-3d.mjs` na raiz.

@@ -65,4 +65,22 @@
   .roll-controls .stepper{height:39px}
 }
 .appearance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-.appearance-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.die-2d{filter:none}.die-2d .art-shadow{opacity:.12;filter:blur(1px)}.die-2d .art-face.light{fill:color-mix(in srgb,var(--die-color) 89%,#f2ecd8)}.die-2d .art-face.mid{fill:var(--die-color)}.die-2d .art-face.dark{fill:color-mix(in srgb,var(--die-color) 85%,#151d27)}.die-2d .art-face.low{fill:color-mix(in srgb,var(--die-color) 90%,#23303a)}.die-2d .art-outline{stroke:#e9e4db;stroke-width:.95}.die-2d .art-seam{stroke-opacity:.72;stroke-width:.7}.die-2d .art-number{stroke-width:.35;stroke-opacity:.35;font-weight:400}.die-2d .art-number.minor{font-size:16px}.art-edges{fill:none;stroke:#f3edde;stroke-opacity:.64;stroke-width:.68;stroke-linejoin:round}.art-bevel{fill:none;stroke:#151b24;stroke-opacity:.65;stroke-width:2;stroke-linejoin:round}
+.appearance-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.die-2d { filter:none }
+.die-2d .art-shadow { opacity:.23; filter:none }
+.die-2d .art-face.light { fill:var(--die-color) }
+.die-2d .art-face.mid { fill:color-mix(in srgb,var(--die-color) 78%,#121e32) }
+.die-2d .art-face.dark { fill:color-mix(in srgb,var(--die-color) 46%,#101723) }
+.die-2d .art-face.low { fill:color-mix(in srgb,var(--die-color) 65%,#101723) }
+.die-2d .art-outline,.special-rim { fill:none;stroke:#eddcc2;stroke-width:1.65;stroke-linejoin:round }
+.die-2d .art-seam { stroke:#fff2da;stroke-opacity:.62;stroke-width:1.05 }
+.cut-bevel { fill:none;stroke:#fff4d2;stroke-opacity:.27;stroke-width:5;stroke-linejoin:round }
+.cut-glint { fill:none;stroke:#fff8e8;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round }
+.die-2d .art-number { font-family:Georgia,serif;font-weight:700;font-size:23px;fill:#fff9e9;stroke:#161222;stroke-width:1.9;stroke-opacity:.64;stroke-linejoin:round }
+.die-2d .art-number.minor { font-size:13px;stroke-width:1.4;fill:#f0e7d4 }
+.die-2d .cut-special .art-number { font-family:Roboto,Arial,sans-serif;letter-spacing:-.2px }
+.cut-special .art-face { stroke:#ead5ad;stroke-width:.58;stroke-linejoin:round }
+.special-table { fill:color-mix(in srgb,var(--die-color) 38%,#111c2c);stroke:#e7cc9d;stroke-width:1.4 }
+.special-mark { fill:none;stroke:#f4d29f;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round }
+.dice-grid .die-label.die-label-long { font-size:clamp(11px,3.4vw,15px);line-height:1.4 }
+.art-edges{fill:none;stroke:#f3edde;stroke-opacity:.64;stroke-width:.68;stroke-linejoin:round}.art-bevel{fill:none;stroke:#151b24;stroke-opacity:.65;stroke-width:2;stroke-linejoin:round}

@@ -66,13 +66,13 @@ const antiprism=[];for(let i=0;i<5;i++){
 }
 const ten=hullFaces(antiprism).map(face=>mul(face.normal,1/face.distance));
 
-function geometry(input,rotation,align=false){
+function geometry(input,rotation,align=false,camera=5.5){
   const radius=Math.max(...input.map(p=>Math.hypot(...p)));
   let vertices=input.map(p=>mul(p,1/radius));
   const sourceFaces=hullFaces(vertices);
   if(align)vertices=faceForward(vertices,sourceFaces[0]);
   vertices=vertices.map(p=>rotate(p,rotation));
-  const camera=5.5,projection=p=>[p[0]*camera/(camera-p[2]),-p[1]*camera/(camera-p[2])];
+  const projection=p=>[p[0]*camera/(camera-p[2]),-p[1]*camera/(camera-p[2])];
   const projected=vertices.map(projection);
   const minX=Math.min(...projected.map(p=>p[0])),maxX=Math.max(...projected.map(p=>p[0])),minY=Math.min(...projected.map(p=>p[1])),maxY=Math.max(...projected.map(p=>p[1]));
   const scale=Math.min(106/(maxX-minX),106/(maxY-minY));
@@ -95,28 +95,96 @@ function geometry(input,rotation,align=false){
       const origin=project(at),pu=project(add(at,mul(u,height))),pv=project(add(at,mul(v,height)));
       return [pu[0]-origin[0],pu[1]-origin[1],pv[0]-origin[0],pv[1]-origin[1],...origin].map(tidy);
     };
-    return {path:roundedPath(points),points:points.map(p=>p.map(tidy)),shade:tidy(.48+.62*Math.max(0,dot(normal,light))),normal:normal.map(tidy),center:project(center).map(tidy),area:tidy(area),depth:center[2],matrix:textMatrix(),corners:points3.map(p=>textMatrix(add(center,mul(sub(p,center),.48)),inradius*1.03))};
+    return {path:roundedPath(points),points:points.map(p=>p.map(tidy)),shade:tidy(.48+.62*Math.max(0,dot(normal,light))),normal:normal.map(tidy),area:tidy(area),depth:center[2],matrix:textMatrix()};
   }).filter(Boolean).sort((a,b)=>a.depth-b.depth);
   const main=faces.reduce((best,f,i)=>f.normal[2]>faces[best].normal[2]?i:best,0);
   return {outline,faces,main,totalFaces:sourceFaces.length};
 }
+// Fit a rotated ink rectangle inside the projected face. The extra space
+// accounts for the numeral stroke, the facet edge and the fallback font.
+function engraving(face,value,angle,preferredSize){
+  const points=face.points;
+  const edges=points.map(([x,y],i)=>{
+    const [nextX,nextY]=points[(i+1)%points.length];
+    return {x,y,nextX,nextY,cross:x*nextY-y*nextX};
+  });
+  const area2=edges.reduce((sum,edge)=>sum+edge.cross,0);
+  const cx=edges.reduce((sum,e)=>sum+(e.x+e.nextX)*e.cross,0)/(3*area2);
+  const cy=edges.reduce((sum,e)=>sum+(e.y+e.nextY)*e.cross,0)/(3*area2);
+  const radians=angle*Math.PI/180;
+  const cos=Math.cos(radians),sin=Math.sin(radians);
+  const inward=edges.map(({x,y,nextX,nextY})=>{
+    const dx=nextX-x,dy=nextY-y,sign=Math.sign(area2)/Math.hypot(dx,dy);
+    return {x,y,nx:-dy*sign,ny:dx*sign};
+  });
+
+  for(let size=preferredSize;size>=8;size-=.5){
+    const halfWidth=size*.315*value.length;
+    const halfHeight=size*.39;
+    const clearance=inward.map(({x,y,nx,ny})=>({
+      x,y,nx,ny,
+      inset:1.65+halfWidth*Math.abs(nx*cos+ny*sin)+halfHeight*Math.abs(ny*cos-nx*sin),
+    }));
+    let closest;
+    for(let dy=-6;dy<=6;dy+=.5)for(let dx=-6;dx<=6;dx+=.5){
+      const x=cx+dx,y=cy+dy,distance=dx*dx+dy*dy;
+      if(closest && distance>=closest.distance)continue;
+      if(clearance.every(e=>e.nx*(x-e.x)+e.ny*(y-e.y)>=e.inset)){
+        closest={x,y,distance};
+      }
+    }
+    if(closest)return {value,x:tidy(closest.x),y:tidy(closest.y),angle,size};
+  }
+  throw Error(`Engraving ${value} does not fit its projected face`);
+}
+
+const tetraApex=tetra.map(point=>{
+  const tilted=rotate(point,[Math.PI/4,0,0]);
+  const forward=rotate(tilted,[0,-Math.atan(1/Math.sqrt(2)),0]);
+  return rotate(forward,[0,0,Math.PI/2]);
+});
+const uprightCube=cube.map(p=>rotate(p,[0,-.68,0]));
 const models={
   0:geometry(cube,[.43,-.62,-.035]),
-  4:geometry(tetra,[.28,-.58,-.035],true),
-  6:geometry(cube,[.43,-.62,-.035]),
-  8:geometry(octa,[.30,-.40,-.085]),
-  10:geometry(ten,[.20,-.36,.09],true),
-  12:geometry(dodeca,[.13,-.18,-.055],true),
-  20:geometry(icosa,[.11,-.18,Math.PI-.065],true),
+  4:geometry(tetraApex,[.075,-.045,.045],false,6),
+  6:geometry(uprightCube,[.49,0,0],false,7),
+  8:geometry(octa,[.16,-.16,0],false,6),
+  10:geometry(ten,[-.44,-.28,-.02],true,7),
+  12:geometry(dodeca,[.045,-.04,.025],true,7),
+  20:geometry(icosa,[-.36,.2,Math.PI+.32],true,4.5),
+  // The percentile uses its separate compact d10 pose.
+  100:geometry(ten,[.20,-.36,.09],true),
 };
+
+// Assign values in the generated depth order. Angles follow the facets while
+// keeping each engraving upright enough to read at the size of a die card.
+const inscriptions={
+  4:[['2',-12,20],['3',13,20],['4',-5,26]],
+  6:[['6',0,27],['3',-11,25],['5',9,26]],
+  8:[['2',-15,15],['4',-15,19],['6',15,19],['8',6,25]],
+  10:[['3',-15,15],['5',15,16],['7',-15,19],['0',8,23]],
+  12:[['9',13,16],['3',-18,17],['5',0,16],['6',16,17],['11',-15,16],['12',0,26]],
+  20:[['2',-15,15],['6',14,11.5],['8',-13,16],['4',14,16],['10',-10,16],['14',-6,19],['20',0,24]],
+};
+
 for(const [sides,model] of Object.entries(models)){
-  if(model.totalFaces!==(Number(sides)||6))throw Error(`Invalid solid d${sides}: ${model.totalFaces} faces`);
-  for(const face of model.faces)delete face.depth;
-  console.log(`d${sides}: ${model.totalFaces} physical faces, ${model.faces.length} visible`);
+  const total=sides==='100'?10:Number(sides)||6;
+  if(model.totalFaces!==total)throw Error(`Invalid solid d${sides}: ${model.totalFaces} faces`);
+  const labels=inscriptions[sides];
+  if(labels && labels.length!==model.faces.length)throw Error(`Every visible d${sides} face needs an engraving`);
+  for(const [index,face] of model.faces.entries()){
+    if(labels)face.engraving=engraving(face,...labels[index]);
+    delete face.depth;
+  }
 }
+
 const types=`// Generated by scripts/generate-dice-geometry-3d.mjs. No 3D engine runs in the app.
-export interface ProjectedFace {path:string;points:number[][];shade:number;normal:number[];center:number[];area:number;matrix:number[];corners:number[][]}
+export interface FaceEngraving {value:string;x:number;y:number;angle:number;size:number}
+export interface ProjectedFace {path:string;points:number[][];shade:number;normal:number[];area:number;matrix:number[];engraving?:FaceEngraving}
 export interface DiceGeometry {outline:string;faces:ProjectedFace[];main:number;totalFaces:number}
 `;
-writeFileSync('apps/dice/src/diceGeometry3D.ts',types+`export const diceGeometry:Record<number,DiceGeometry>=${JSON.stringify(models,null,2)};\n`);
-
+const entries=Object.entries(models).map(([sides,model])=>
+  `  ${sides}: {outline:${JSON.stringify(model.outline)},main:${model.main},totalFaces:${model.totalFaces},faces:[\n`+
+  model.faces.map(face=>`    ${JSON.stringify(face)}`).join(',\n')+'\n  ]}',
+);
+writeFileSync('apps/dice/src/diceGeometry3D.ts',types+'export const diceGeometry:Record<number,DiceGeometry>={\n'+entries.join(',\n')+'\n};\n');
