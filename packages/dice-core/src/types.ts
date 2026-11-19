@@ -26,6 +26,10 @@ export interface DiceState {
   schemaVersion: 1; definitions: DieDefinition[]; presets: DicePreset[];
   activePresetId: string; favorites: FavoriteRoll[]; history: HistoryEntry[]; settings: DiceSettings;
 }
-export interface DiceRepository { load(): Promise<DiceState | null>; save(state: DiceState): Promise<void> }
+export interface DiceRepository {
+  load(): Promise<DiceState | null>;
+  // Read, apply the synchronous update, and commit in one transaction.
+  update(apply: (current: DiceState | null) => DiceState): Promise<DiceState>;
+}
 export interface RandomSource { uint32(): number }
 export interface DiceInput { sides: number; quantity: number; modifier: number }

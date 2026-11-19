@@ -17,52 +17,150 @@ export function initialDiceState():DiceState {
   return {schemaVersion:1,definitions,presets,activePresetId:preset.id,favorites:[],history:[],settings:{historyLimit:500,haptics:false}};
 }
 type Listener=(state:DiceState)=>void;
+type StateChange=(state:DiceState)=>DiceState;
+
+class DiceConflict extends Error {
+  constructor(subject:string){
+    super(`${subject} mudou em outra instância do Dice. A versão salva foi mantida. Reabra a edição e tente novamente.`);
+  }
+}
+
 export class DiceLibrary {
   private listeners=new Set<Listener>();
-  private writeTask:Promise<void>|null=null;
-  private pendingSnapshot:DiceState|null=null;
-  private saveError:Error|null=null;
+  private writeTask:Promise<Error|null>|null=null;
+  private pending:StateChange[]=[];
+  private conflict:Error|null=null;
   private engine=new DiceEngine();
   private constructor(private repository:DiceRepository,private state:DiceState){}
   static async create(repository:DiceRepository):Promise<DiceLibrary>{
-    const loaded=await repository.load();const state=loaded??initialDiceState();
-    if(!loaded)await repository.save(state);
+    const loaded=await repository.load();
+    const state=loaded??await repository.update(current=>current??initialDiceState());
     return new DiceLibrary(repository,state);
   }
   getState():DiceState{return cloneState(this.state);}
   subscribe(listener:Listener){this.listeners.add(listener);return()=>this.listeners.delete(listener);}
-  private changed(){
-    const snapshot=this.getState();for(const listener of this.listeners)listener(snapshot);
-    this.pendingSnapshot=snapshot;
-    if(!this.writeTask)this.writeTask=Promise.resolve().then(()=>this.drain());
+  private publish(){
+    if(!this.listeners.size)return;
+    const snapshot=this.getState();
+    for(const listener of this.listeners)listener(snapshot);
   }
-  private async drain(){
-    try{while(this.pendingSnapshot){const snapshot=this.pendingSnapshot;this.pendingSnapshot=null;await this.repository.save(snapshot);this.saveError=null;}}
-    catch(error){this.saveError=error instanceof Error?error:Error(String(error));}
-    finally{this.writeTask=null;if(this.pendingSnapshot)this.writeTask=Promise.resolve().then(()=>this.drain());}
+  private change(apply:StateChange){
+    this.state=apply(this.state);
+    this.pending.push(apply);
+    this.scheduleWrite();
+    this.publish();
   }
-  async flush(){while(this.writeTask)await this.writeTask;if(this.saveError)throw this.saveError;}
+  private scheduleWrite(){
+    return this.writeTask??=Promise.resolve().then(()=>this.drain());
+  }
+  private async drain():Promise<Error|null>{
+    let committed=this.state;
+    let batch:StateChange[]=[];
+    try{
+      while(this.pending.length){
+        batch=this.pending;
+        this.pending=[];
+        let rejected:DiceConflict|null=null;
+        committed=await this.repository.update(current=>{
+          if(!current)throw Error('Dados locais do Dice não encontrados. Recarregue o aplicativo.');
+          let next=current;
+          for(const apply of batch){
+            try{next=apply(next);}
+            catch(error){
+              if(!(error instanceof DiceConflict))throw error;
+              rejected??=error;
+            }
+          }
+          return next;
+        });
+        batch=[];
+        this.conflict??=rejected;
+      }
+    }catch(error){
+      this.pending=[...batch,...this.pending];
+      return error instanceof Error?error:Error(String(error));
+    }finally{
+      this.writeTask=null;
+    }
+    this.state=committed;
+    this.publish();
+    return this.conflict;
+  }
+  async flush(){
+    const task=this.writeTask??(this.pending.length?this.scheduleWrite():null);
+    const error=task?await task:this.conflict;
+    if(error===this.conflict)this.conflict=null;
+    if(error)throw error;
+  }
   private active():DicePreset{return this.state.presets.find(p=>p.id===this.state.activePresetId)!;}
   private item(id:string){const item=this.active().dice.find(d=>d.id===id);if(!item)throw Error('Dado fora do preset atual.');return item;}
   private definition(id:string){const die=this.state.definitions.find(d=>d.id===id);if(!die)throw Error('Definição do dado inexistente.');return die;}
-  setActivePreset(id:string){if(!this.state.presets.some(p=>p.id===id))throw Error('Preset inexistente.');this.state.activePresetId=id;this.changed();}
+  setActivePreset(id:string){
+    if(!this.state.presets.some(p=>p.id===id))throw Error('Preset inexistente.');
+    this.change(state=>{
+      if(!state.presets.some(p=>p.id===id))throw new DiceConflict('O preset selecionado');
+      return {...state,activePresetId:id};
+    });
+  }
   createPreset(name:string,copyCurrent=false){
     const clean=validateName(name);
     if(this.state.presets.length>=1000)throw Error('Limite de 1000 presets.');
-    const dice=copyCurrent?this.active().dice.map(d=>({...d,id:newId()})):[];
-    const preset={id:newId(),name:clean,dice};this.state.presets.push(preset);this.state.activePresetId=preset.id;this.changed();return preset.id;
+    const source=copyCurrent?this.active():null;
+    const preset={id:newId(),name:clean,dice:source?source.dice.map(d=>({...d,id:newId()})):[]};
+    this.change(state=>{
+      if(state.presets.some(p=>p.id===preset.id))return state;
+      if(source&&!sameValue(state.presets.find(p=>p.id===source.id),source))throw new DiceConflict('O preset copiado');
+      if(state.presets.length>=1000)throw new DiceConflict('A lista de presets');
+      return {...state,presets:[...state.presets,preset],activePresetId:preset.id};
+    });
+    return preset.id;
   }
-  renamePreset(id:string,name:string){const preset=this.state.presets.find(p=>p.id===id);if(!preset)throw Error('Preset inexistente.');preset.name=validateName(name);this.changed();}
-  deletePreset(id:string){if(this.state.presets.length===1)throw Error('É necessário manter pelo menos um preset.');const index=this.state.presets.findIndex(p=>p.id===id);if(index<0)throw Error('Preset inexistente.');this.state.presets.splice(index,1);if(this.state.activePresetId===id)this.state.activePresetId=this.state.presets[0].id;this.changed();}
+  renamePreset(id:string,name:string){
+    const preset=this.state.presets.find(p=>p.id===id);
+    if(!preset)throw Error('Preset inexistente.');
+    this.changePreset(preset,{...preset,name:validateName(name)});
+  }
+  deletePreset(id:string){
+    if(this.state.presets.length===1)throw Error('É necessário manter pelo menos um preset.');
+    const preset=this.state.presets.find(p=>p.id===id);
+    if(!preset)throw Error('Preset inexistente.');
+    this.changePreset(preset,undefined);
+  }
+  private changePreset(before:DicePreset,after:DicePreset|undefined,definition?:DieDefinition){
+    this.change(state=>{
+      const presets=replaceSavedItem(state.presets,before,after,`O preset “${before.name}”`);
+      if(!presets.length)throw new DiceConflict('A lista de presets');
+      const definitions=definition&&!state.definitions.some(d=>d.id===definition.id)?[...state.definitions,definition]:state.definitions;
+      if(definitions.length>2000)throw new DiceConflict('A lista de dados');
+      if(after&&after.dice!==before.dice){
+        const ids=new Set(definitions.map(d=>d.id));
+        if(after.dice.some(d=>!ids.has(d.definitionId)))throw new DiceConflict('A lista de dados');
+      }
+      const activePresetId=presets.some(p=>p.id===state.activePresetId)?state.activePresetId:presets[0].id;
+      return {...state,presets,definitions,activePresetId};
+    });
+  }
   addDie(input:{sides:number;name?:string;color?:string;visual?:DieVisual;icon?:DieIcon}){
     validateDiceInput({sides:input.sides,quantity:1,modifier:0});
     if(this.state.definitions.length>=2000||this.active().dice.length>=2000)throw Error('Limite de 2000 dados.');
     const die:DieDefinition={id:newId(),sides:input.sides,name:input.name?.trim()?validateName(input.name):`d${input.sides}`,color:validateColor(input.color||'#86b8c4'),visual:input.visual||(CLASSIC_SIDES.includes(input.sides as typeof CLASSIC_SIDES[number])?'facet':'card'),icon:input.icon||'none'};
-    const item:PresetDie={id:newId(),definitionId:die.id};this.state.definitions.push(die);this.active().dice.push(item);this.changed();return item.id;
+    const item:PresetDie={id:newId(),definitionId:die.id};
+    const preset=this.active();
+    this.changePreset(preset,{...preset,dice:[...preset.dice,item]},die);
+    return item.id;
   }
-  addExistingDie(definitionId:string){this.definition(definitionId);if(this.active().dice.length>=2000)throw Error('Limite de 2000 dados no preset.');const item:PresetDie={id:newId(),definitionId};this.active().dice.push(item);this.changed();return item.id;}
-  editItem(id:string,patch:{name?:string;color?:string;visual?:DieVisual;icon?:DieIcon;appearance?:DiceAppearance;imageId?:string|null}){
-    const item=this.item(id),definition=this.definition(item.definitionId);
+  addExistingDie(definitionId:string){
+    this.definition(definitionId);
+    const preset=this.active();
+    if(preset.dice.length>=2000)throw Error('Limite de 2000 dados no preset.');
+    const item:PresetDie={id:newId(),definitionId};
+    this.changePreset(preset,{...preset,dice:[...preset.dice,item]});
+    return item.id;
+  }
+  editItem(id:string,patch:{name?:string;color?:string;visual?:DieVisual;icon?:DieIcon;appearance?:DiceAppearance;imageId?:string|null},preset=this.active()){
+    const original=preset.dice.find(d=>d.id===id);
+    if(!original)throw Error('Dado fora do preset atual.');
+    const item={...original},definition=this.definition(item.definitionId);
     if(patch.appearance!==undefined){
       const standard=CLASSIC_SIDES.includes(definition.sides as typeof CLASSIC_SIDES[number]);
       if(!['classic','arcane','metallic','generic','3d'].includes(patch.appearance)||(!standard&&!['generic','3d'].includes(patch.appearance)))throw Error('Aparência incompatível com este dado.');
@@ -73,27 +171,74 @@ export class DiceLibrary {
     if(patch.color!==undefined)item.color=validateColor(patch.color);
     if(patch.visual!==undefined)item.visual=patch.visual;
     if(patch.icon!==undefined)item.icon=patch.icon;
-    this.changed();
+    this.changePreset(preset,{...preset,dice:preset.dice.map(d=>d.id===id?item:d)});
   }
-  duplicateItem(id:string){const item=this.item(id);if(this.active().dice.length>=2000)throw Error('Limite de 2000 dados.');const index=this.active().dice.indexOf(item);const copy={...item,id:newId()};this.active().dice.splice(index+1,0,copy);this.changed();return copy.id;}
-  removeItem(id:string){const preset=this.active(),index=preset.dice.findIndex(d=>d.id===id);if(index<0)throw Error('Dado fora do preset atual.');preset.dice.splice(index,1);this.changed();}
-  moveItem(id:string,toIndex:number){const dice=this.active().dice,from=dice.findIndex(d=>d.id===id);if(from<0)throw Error('Dado fora do preset atual.');const target=Math.max(0,Math.min(dice.length-1,toIndex));if(target===from)return;const [item]=dice.splice(from,1);dice.splice(target,0,item);this.changed();}
-  addFavorite(name:string,expression:string){if(this.state.favorites.length>=2000)throw Error('Limite de 2000 favoritos.');const parsed=parseExpression(expression);const favorite:FavoriteRoll={id:newId(),name:validateName(name),expression:parsed.expression,createdAt:Date.now()};this.state.favorites.unshift(favorite);this.changed();return favorite.id;}
-  editFavorite(id:string,name:string,expression:string){const favorite=this.state.favorites.find(f=>f.id===id);if(!favorite)throw Error('Favorito inexistente.');const cleanName=validateName(name),cleanExpression=parseExpression(expression).expression;favorite.name=cleanName;favorite.expression=cleanExpression;delete favorite.terms;this.changed();}
-  saveArsenalItem(input:{id?:string;name:string;icon:ArsenalIcon;terms:DiceInput[]}){
+  duplicateItem(id:string){
+    const item=this.item(id),preset=this.active(),dice=[...preset.dice];
+    if(dice.length>=2000)throw Error('Limite de 2000 dados.');
+    const copy={...item,id:newId()};
+    dice.splice(dice.indexOf(item)+1,0,copy);
+    this.changePreset(preset,{...preset,dice});
+    return copy.id;
+  }
+  removeItem(id:string){
+    this.item(id);
+    const preset=this.active();
+    this.changePreset(preset,{...preset,dice:preset.dice.filter(d=>d.id!==id)});
+  }
+  moveItem(id:string,toIndex:number){
+    const item=this.item(id),preset=this.active(),dice=[...preset.dice],from=dice.indexOf(item);
+    const target=Math.max(0,Math.min(dice.length-1,toIndex));
+    if(target===from)return;
+    dice.splice(from,1);
+    dice.splice(target,0,item);
+    this.changePreset(preset,{...preset,dice});
+  }
+  addFavorite(name:string,expression:string){
+    if(this.state.favorites.length>=2000)throw Error('Limite de 2000 favoritos.');
+    const favorite:FavoriteRoll={id:newId(),name:validateName(name),expression:parseExpression(expression).expression,createdAt:Date.now()};
+    this.changeFavorite(undefined,favorite);
+    return favorite.id;
+  }
+  editFavorite(id:string,name:string,expression:string){
+    const favorite=this.state.favorites.find(f=>f.id===id);
+    if(!favorite)throw Error('Favorito inexistente.');
+    this.changeFavorite(favorite,{...favorite,name:validateName(name),expression:parseExpression(expression).expression,terms:undefined});
+  }
+  saveArsenalItem(input:{id?:string;name:string;icon:ArsenalIcon;terms:DiceInput[]},expected?:FavoriteRoll){
     const name=validateName(input.name),expression=formatFavoriteExpression(input.terms);
     if(!arsenalIcons.includes(input.icon))throw Error('Ícone do arsenal inválido.');
     const terms=input.terms.map(term=>({...term}));
     if(input.id){
-      const favorite=this.state.favorites.find(f=>f.id===input.id);if(!favorite)throw Error('Favorito inexistente.');
-      Object.assign(favorite,{name,expression,icon:input.icon,terms});this.changed();return favorite.id;
+      const favorite=expected?.id===input.id?expected:this.state.favorites.find(f=>f.id===input.id);
+      if(!favorite)throw Error('Favorito inexistente.');
+      this.changeFavorite(favorite,{...favorite,name,expression,icon:input.icon,terms});
+      return favorite.id;
     }
     if(this.state.favorites.length>=2000)throw Error('Limite de 2000 favoritos.');
     const favorite:FavoriteRoll={id:newId(),name,expression,createdAt:Date.now(),icon:input.icon,terms};
-    this.state.favorites.unshift(favorite);this.changed();return favorite.id;
+    this.changeFavorite(undefined,favorite);
+    return favorite.id;
   }
-  removeFavorite(id:string){const index=this.state.favorites.findIndex(f=>f.id===id);if(index<0)throw Error('Favorito inexistente.');this.state.favorites.splice(index,1);this.changed();}
-  private record(result:RollResult,label?:string,scope:RollScope="local"){const entry:HistoryEntry={...result,id:newId(),createdAt:Date.now(),scope,...(label?{label}:{})};this.state.history.unshift(entry);this.state.history.length=Math.min(this.state.history.length,this.state.settings.historyLimit);this.changed();return entry;}
+  removeFavorite(id:string){
+    const favorite=this.state.favorites.find(f=>f.id===id);
+    if(!favorite)throw Error('Favorito inexistente.');
+    this.changeFavorite(favorite,undefined);
+  }
+  private changeFavorite(before:FavoriteRoll|undefined,after:FavoriteRoll|undefined){
+    this.change(state=>{
+      const favorites=replaceSavedItem(state.favorites,before,after,`O favorito “${(before??after)!.name}”`);
+      if(favorites.length>2000)throw new DiceConflict('A lista de favoritos');
+      return {...state,favorites};
+    });
+  }
+  private record(result:RollResult,label?:string,scope:RollScope="local"){
+    const entry:HistoryEntry={...result,id:newId(),createdAt:Date.now(),scope,...(label?{label}:{})};
+    this.change(state=>state.history.some(h=>h.id===entry.id)?state:{
+      ...state,history:[entry,...state.history].slice(0,state.settings.historyLimit)
+    });
+    return entry;
+  }
   recordResult(result:RollResult,label?:string,scope:RollScope="local"):HistoryEntry {
     const terms=result.parts?.map(({sides,quantity,modifier})=>({sides,quantity,modifier}))??[{sides:result.sides,quantity:result.quantity,modifier:result.modifier}];
     const expression=formatFavoriteExpression(terms);
@@ -109,11 +254,51 @@ export class DiceLibrary {
   }
   rollFavorite(id:string):HistoryEntry{const favorite=this.state.favorites.find(f=>f.id===id);if(!favorite)throw Error('Favorito inexistente.');return favorite.terms?this.rollTerms(favorite.terms,favorite.name):this.rollExpression(favorite.expression,favorite.name);}
   repeatHistory(id:string):HistoryEntry{const entry=this.state.history.find(h=>h.id===id);if(!entry)throw Error('Entrada do histórico inexistente.');return entry.parts?this.rollTerms(entry.parts.map(({sides,quantity,modifier})=>({sides,quantity,modifier})),entry.label):this.rollExpression(entry.expression,entry.label);}
-  removeHistory(id:string){const index=this.state.history.findIndex(h=>h.id===id);if(index<0)throw Error('Entrada do histórico inexistente.');this.state.history.splice(index,1);this.changed();}
-  clearHistory(){this.state.history=[];this.changed();}
-  setSettings(patch:Partial<DiceSettings>){const next={...this.state.settings,...patch};if(!Number.isInteger(next.historyLimit)||next.historyLimit<20||next.historyLimit>5000)throw Error('Histórico: escolha de 20 a 5000 entradas.');this.state.settings=next;this.state.history.length=Math.min(this.state.history.length,next.historyLimit);this.changed();}
+  removeHistory(id:string){
+    if(!this.state.history.some(h=>h.id===id))throw Error('Entrada do histórico inexistente.');
+    this.change(state=>({...state,history:state.history.filter(h=>h.id!==id)}));
+  }
+  clearHistory(){this.change(state=>({...state,history:[]}));}
+  setSettings(patch:Partial<DiceSettings>){
+    const limit=patch.historyLimit??this.state.settings.historyLimit;
+    if(!Number.isInteger(limit)||limit<20||limit>5000)throw Error('Histórico: escolha de 20 a 5000 entradas.');
+    this.change(state=>{
+      const settings={
+        historyLimit:patch.historyLimit??state.settings.historyLimit,
+        haptics:patch.haptics??state.settings.haptics
+      };
+      return {...state,settings,history:state.history.slice(0,settings.historyLimit)};
+    });
+  }
   exportPresets(){return exportPresetBundle(this.state);}
-  importPresets(json:string){const bundle=parsePresetBundle(json);this.state={...this.state,definitions:bundle.definitions,presets:bundle.presets,activePresetId:bundle.activePresetId,favorites:bundle.favorites};this.changed();}
+  importPresets(json:string){
+    const {definitions,presets,activePresetId,favorites}=parsePresetBundle(json);
+    const before={definitions:this.state.definitions,presets:this.state.presets,favorites:this.state.favorites};
+    this.change(state=>{
+      if(!sameValue(state.definitions,before.definitions)||!sameValue(state.presets,before.presets)||!sameValue(state.favorites,before.favorites)){
+        throw new DiceConflict('A coleção de presets e favoritos');
+      }
+      return {...state,definitions,presets,activePresetId,favorites};
+    });
+  }
+}
+
+function sameValue(left:unknown,right:unknown):boolean{
+  if(left===right)return true;
+  const encode=(value:unknown)=>JSON.stringify(value,(_key,entry:unknown)=>{
+    if(entry===null||typeof entry!=='object'||Array.isArray(entry))return entry;
+    return Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b)));
+  });
+  return encode(left)===encode(right);
+}
+
+function replaceSavedItem<T extends {id:string}>(items:T[],before:T|undefined,after:T|undefined,subject:string):T[]{
+  const id=(before??after)!.id;
+  const saved=items.find(item=>item.id===id);
+  if(sameValue(saved,after))return items;
+  if(!sameValue(saved,before))throw new DiceConflict(subject);
+  if(!after)return items.filter(item=>item.id!==id);
+  return saved?items.map(item=>item.id===id?after:item):[after,...items];
 }
 function validateName(name:string){const cleaned=name.trim();if(!cleaned||cleaned.length>80)throw Error('Nome: use 1 a 80 caracteres.');return cleaned;}
 function validateColor(value:string){if(!/^#[0-9a-fA-F]{6}$/.test(value))throw Error('Cor inválida.');return value;}

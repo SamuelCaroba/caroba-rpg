@@ -25,7 +25,7 @@ describe('arsenal com dados locais incompatíveis',()=>{
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,100));});
     expect(host.textContent).toContain('CAROBA DICE');
     expect(host.textContent).toContain('Dados');
-    expect(host.querySelector('.error-toast')?.textContent).toContain('Armazenamento local indisponível');
+    expect(host.querySelector('.dice-storage-notice')?.textContent).toContain('Armazenamento local indisponível');
     const arsenal=[...host.querySelectorAll('nav.bottom-nav button')].find(item=>(item.textContent||'').includes('Arsenal')) as HTMLElement;
     await act(async()=>{arsenal.click();});
     expect(host.textContent).toContain('Salve uma rolagem para acessá-la com um toque.');
