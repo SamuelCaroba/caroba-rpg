@@ -2,6 +2,7 @@ import { useId, type CSSProperties } from 'react';
 import type { DiceAppearance } from '@caroba/dice-core';
 import { flatDiceModels, type FlatNumber } from './diceFlatModels';
 import { DiceArt3D } from './DiceArt3D';
+import { defaultDiceAppearance } from './diceVisualModels';
 
 const glyphs:Record<string,string>={none:'',spark:'✦',star:'★',bolt:'ϟ',moon:'☾',skull:'☠',sun:'☀',heart:'♥',shield:'⬟',flame:'♨'};
 const traditional=[4,6,8,10,12,20,100];
@@ -55,7 +56,7 @@ function SpecialDie({sides}:{sides:number}) {
     <path className="special-mark" d="M51 83h18"/>
   </g>;
 }
-export function DiceArt({sides,color,icon,visual,appearance}:{sides:number;color:string;icon:string;visual:string;appearance?:DiceAppearance}){
+export function DiceArt({sides,color,icon,visual,appearance=defaultDiceAppearance}:{sides:number;color:string;icon:string;visual:string;appearance?:DiceAppearance}){
   const id=useId().replace(/[^a-zA-Z0-9_-]/g,'');
   if(appearance==='3d')return <DiceArt3D sides={sides} color={color} icon={icon}/>;
   const custom=appearance==='generic'||visual==='card'||!traditional.includes(sides);

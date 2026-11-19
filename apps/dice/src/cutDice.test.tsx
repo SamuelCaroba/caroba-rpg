@@ -6,14 +6,14 @@ import { flatDiceModels } from './diceFlatModels';
 
 describe('lapidação dos dados', () => {
   it.each([1, 33, 1500, 999999999, MAX_SIDES])('identifica o especial de %i faces', sides => {
-    const art = renderToStaticMarkup(<DiceArt sides={sides} color="#356877" icon="none" visual="card"/>);
+    const art = renderToStaticMarkup(<DiceArt sides={sides} color="#356877" icon="none" visual="card" appearance="generic"/>);
     expect(art).toContain(`data-sides="${sides}"`);
     expect(art).toContain(sides === MAX_SIDES ? '>d1G</text>' : `>d${sides}</text>`);
     expect(art).not.toContain('feTurbulence');
   });
 
   it('isola os recortes e gradientes das quatro peças de dois percentis', () => {
-    const die = <DiceArt sides={100} color="#8954b7" icon="none" visual="facet"/>;
+    const die = <DiceArt sides={100} color="#8954b7" icon="none" visual="facet" appearance="classic"/>;
     const art = renderToStaticMarkup(<>{die}{die}</>);
     const ids = Array.from(art.matchAll(/ id="([^"]+)"/g), match => match[1]);
     expect(ids.length).toBe(8);
@@ -38,7 +38,7 @@ describe('lapidação dos dados', () => {
   });
 
   it('usa os triângulos frontais laterais para o 2 e o 14 do d20', () => {
-    const art = renderToStaticMarkup(<DiceArt sides={20} color="#2c71b9" icon="none" visual="facet"/>);
+    const art = renderToStaticMarkup(<DiceArt sides={20} color="#2c71b9" icon="none" visual="facet" appearance="classic"/>);
     expect(art).toMatch(/data-face-index="5"[^>]*>2<\/text>/);
     expect(art).toMatch(/data-face-index="6"[^>]*>14<\/text>/);
   });
