@@ -4,7 +4,9 @@ import { DiceLibrary, parseStoredState, type DiceRepository, type DiceState } fr
 class MemoryRepository implements DiceRepository {
   data:DiceState|null=null;
   async load(){return this.data?structuredClone(this.data):null;}
-  async save(state:DiceState){this.data=structuredClone(state);}
+  async update(apply:(current:DiceState|null)=>DiceState){
+    return structuredClone(this.data=structuredClone(apply(this.data)));
+  }
 }
 
 describe('debug parse',()=>{
