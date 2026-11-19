@@ -96,6 +96,9 @@
 .invited-player button, .invited-player input { min-height: 48px; font-size: 16px; }
 .invited-player button:not(:disabled) { background: #a7c6b7; color: #142921; border-color: #a7c6b7; }
 .invite-brand { font-size: 13px; color: #9cc7b6; }
+.quick-room-entry { display: grid; gap: 10px; margin-top: 8px; }
+.quick-room-entry h2 { font-size: 20px; margin: 0; }
+.join > details summary { cursor: pointer; }
 @media (max-width: 580px) {
   .room-invite { grid-template-columns: minmax(0, 1fr); }
   .room-invite-code img { width: min(224px, 100%); margin-inline: auto; }
