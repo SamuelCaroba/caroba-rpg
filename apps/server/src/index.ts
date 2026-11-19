@@ -377,10 +377,12 @@ const wss = new WebSocketServer({server,path:'/ws',maxPayload:100_000,perMessage
 wss.on('connection',ws=>{
   let attempts=0,windowStart=Date.now();
   ws.on('message',raw=>{
+    let rollRequestId:string|undefined;
     try {
       if(Date.now()-windowStart>1000) { windowStart=Date.now(); attempts=0; }
-      if(++attempts>40) throw Error('Ações rápidas demais');
       const msg=JSON.parse(raw.toString());
+      if(sockets.has(ws)&&msg?.type==='shareRoll'&&typeof msg.requestId==='string'&&msg.requestId.length<=100)rollRequestId=msg.requestId;
+      if(++attempts>40)throw Error('Ações rápidas demais');
       let actor=sockets.get(ws);
       if(!actor&&!displaySockets.has(ws)) {
         if(msg?.type==='displayAuth'&&typeof msg.code==='string'){
@@ -413,7 +415,9 @@ wss.on('connection',ws=>{
         }
         snapshots(actor.roomId);
       }
-    } catch(e) { send(ws,{type:'error',message:e instanceof Error?e.message:'Ação inválida',code:(e as {code?:string})?.code}); if((e as {code?:string})?.code==='CONFLICT' && sockets.has(ws)) send(ws,{type:'snapshot',data:game.snapshot(sockets.get(ws)!)}); }
+    } catch(e) {
+      if(rollRequestId){send(ws,{type:'rollRejected',requestId:rollRequestId,message:'A sala recusou a rolagem. Confira os valores ou selecione Só eu.'});return;}
+      send(ws,{type:'error',message:e instanceof Error?e.message:'Ação inválida',code:(e as {code?:string})?.code}); if((e as {code?:string})?.code==='CONFLICT' && sockets.has(ws)) send(ws,{type:'snapshot',data:game.snapshot(sockets.get(ws)!)}); }
   });
   ws.on('close',()=>{const actor=sockets.get(ws);sockets.delete(ws);displaySockets.delete(ws);if(actor?.player&&store.roomById(actor.roomId))presence(actor.roomId);});
 });

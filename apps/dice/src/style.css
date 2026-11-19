@@ -84,3 +84,5 @@
 .special-mark { fill:none;stroke:#f4d29f;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round }
 .dice-grid .die-label.die-label-long { font-size:clamp(11px,3.4vw,15px);line-height:1.4 }
 .art-edges{fill:none;stroke:#f3edde;stroke-opacity:.64;stroke-width:.68;stroke-linejoin:round}.art-bevel{fill:none;stroke:#151b24;stroke-opacity:.65;stroke-width:2;stroke-linejoin:round}
+
+.roll-destination{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 13px;border-bottom:1px solid #555;color:#ddd;font-size:13px}.roll-destination select{min-height:44px;min-width:104px;padding:5px 9px;background:#404040;color:#eee;border:1px solid #777}.result-recipient{margin:8px 0 0;color:#ddd;font-size:13px}

@@ -94,7 +94,16 @@ function App(){
   useEffect(()=>{
     const receive=(event:MessageEvent)=>{
       if(event.origin!==location.origin||event.source!==diceFrame.current?.contentWindow||event.data?.source!=='caroba-dice')return;
-      if(event.data.type==='rollRequest'&&typeof event.data.requestId==='string'&&snap&&connected)send({type:'shareRoll',requestId:event.data.requestId,scope:event.data.scope,terms:event.data.terms,...(typeof event.data.label==='string'?{label:event.data.label}:{})});
+      if(event.data.type==='rollRequest'&&typeof event.data.requestId==='string'){
+        const {requestId,scope,terms,label}=event.data;
+        const socket=ws.current;
+        try{
+          if(!snap||!connected||socket?.readyState!==WebSocket.OPEN)throw Error('Sala desconectada. Aguarde a reconexão ou selecione Só eu.');
+          socket.send(JSON.stringify({type:'shareRoll',requestId,scope,terms,...(typeof label==='string'?{label}:{})}));
+        }catch(error){
+          event.source?.postMessage({source:'caroba-rpg',type:'rollRejected',requestId,message:error instanceof Error?error.message:'Falha ao enviar rolagem.'},{targetOrigin:location.origin});
+        }
+      }
       if(event.data.type==='gridRollResult'&&typeof event.data.result?.expression==='string'&&Array.isArray(event.data.result.rolls)&&typeof event.data.result.total==='number'){
         setQuickRollResult(event.data.result);clearTimeout(quickRollTimer.current);quickRollTimer.current=window.setTimeout(()=>setQuickRollResult(null),2600);
       }
@@ -158,6 +167,9 @@ function App(){
     socket.onopen=()=>socket.send(JSON.stringify({type:'auth',code:nextCode,...(isMaster?{masterKey}:{sessionToken:token||localStorage.getItem(`caroba-session-${nextCode}`)})}));
     socket.onmessage=e=>{if(ws.current!==socket)return;const msg=JSON.parse(e.data) as ServerEvent;if(msg.type==='snapshot'){resumeCheck.current?.receivedSnapshot();reconnectAttempts.current=0;setSnap(msg.data);setSheetLoaded(true);setSelected(current=>current&&msg.data.tokens.some(token=>token.id===current)?current:msg.data.me.role==='player'?msg.data.tokens.find(token=>token.ownerId===msg.data.me.playerId)?.id||null:null);setConnected(true);setError('');}
       else if(msg.type==='error'){setError(msg.message);if(msg.code==='CONFLICT')send({type:'snapshot'});}
+      else if(msg.type==='rollRejected'){
+        diceFrame.current?.contentWindow?.postMessage({...msg,source:'caroba-rpg'},location.origin);
+      }
       else if(msg.type==='rollShared'){
         setLog(v=>[`${msg.roll.by} rolou ${msg.roll.result.expression} → ${msg.roll.result.total}`,...v].slice(0,8));
         diceFrame.current?.contentWindow?.postMessage({source:'caroba-rpg',type:'rollResult',requestId:msg.requestId,roll:msg.roll},location.origin);

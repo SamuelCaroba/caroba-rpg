@@ -123,6 +123,7 @@ export type ServerEvent =
   | { type: 'presence'; players: Player[] }
   | { type: 'roomClosed' }
   | { type: 'ping'; x: number; y: number; by: string }
+  | { type:'rollRejected'; requestId:string; message:string }
   | { type:'rollShared'; requestId:string; roll:SessionRoll }
   | { type:'referenceChanged'; campaignId:string }
   | { type: 'error'; message: string; code?: string };
