@@ -20,9 +20,10 @@ describe('aparência dos dados',()=>{
     expect(dieColor({id:'die',definitionId:'saved',color:'#aabbcc'},definition)).toBe('#aabbcc');
     expect(dieColor({id:'die',definitionId:'saved'},{...definition,color:'#123456'})).toBe('#123456');
   });
-  it('mantém 2D como padrão e oferece 3D somente como alternativa explícita',()=>{
+  it('oferece 3D como padrão e mantém opções 2D explícitas',()=>{
     for(const sides of [4,6,8,10,12,20,100]){
-      expect(modelsForDie(sides).map(model=>model.id)).toEqual(['classic','3d']);
+      expect(modelsForDie(sides).map(model=>model.id)).toEqual(['3d','classic']);
+      expect(renderToStaticMarkup(<DiceArt sides={sides} color="#667788" icon="none" visual="facet"/>)).toContain('die-3d');
       for(const model of modelsForDie(sides)){
         const markup=renderToStaticMarkup(<DiceArt sides={sides} color="#667788" icon="none" visual="facet" appearance={model.id}/>);
         expect(markup).toContain(model.id==='3d'?'die-3d':'die-classic');
@@ -30,7 +31,10 @@ describe('aparência dos dados',()=>{
         expect(markup).not.toContain(`>d${sides}</text>`);
       }
     }
-    expect(modelsForDie(600).map(model=>model.id)).toEqual(['generic','3d']);
+    expect(modelsForDie(600).map(model=>model.id)).toEqual(['3d','generic']);
+    const special=renderToStaticMarkup(<DiceArt sides={1500} color="#667788" icon="none" visual="card"/>);
+    expect(special).toContain('die-3d');
+    expect(special).toContain('>d1500</text>');
     expect(renderToStaticMarkup(<DiceArt sides={600} color="#667788" icon="none" visual="card" appearance="generic"/>)).toContain('d600');
     const genericDefinition={id:'generic',sides:600,name:'d600',color:'#667788',visual:'card' as const,icon:'none' as const};
     const genericItem={id:'saved',definitionId:'generic',appearance:'arcane' as const};
@@ -56,13 +60,21 @@ describe('aparência dos dados',()=>{
     reopened.editItem(generic,{appearance:'3d'});await reopened.flush();
     const again=(await DiceLibrary.create(repo)).getState();
     expect(appearanceForDie(again.presets[0].dice[0],definition)).toBe('classic');
+    const exported=(await DiceLibrary.create(repo)).exportPresets();
+    const bundle=parsePresetBundle(exported);
+    expect(bundle.presets[0].dice[0].appearance).toBe('classic');
+    expect(appearanceForDie(bundle.presets[0].dice[1],bundle.definitions[1])).toBe('3d');
+    const imported=await DiceLibrary.create(new IndexedDbDiceRepository(fakeIndexedDB,`dice-import-${crypto.randomUUID()}`));
+    imported.importPresets(exported);
+    expect(appearanceForDie(imported.getState().presets[0].dice[0],definition)).toBe('classic');
+    await imported.flush();
     const genericItem=again.presets[0].dice.find(d=>d.id===generic)!;
     expect(appearanceForDie(genericItem,again.definitions.find(d=>d.id===genericItem.definitionId)!)).toBe('3d');
   });
   it('preserva dados antigos sem modelo e persiste modelo por preset sem mudar a rolagem',async()=>{
     const repo=new IndexedDbDiceRepository(fakeIndexedDB,`dice-appearance-${crypto.randomUUID()}`);
     const library=await DiceLibrary.create(repo),original=library.getState().presets[0].dice[0];
-    expect(appearanceForDie(original,library.getState().definitions[0])).toBe('classic');
+    expect(appearanceForDie(original,library.getState().definitions[0])).toBe('3d');
     library.editItem(original.id,{appearance:'metallic',color:'#aabbcc'});
     const before=library.rollItem(original.id,2,1);await library.flush();
     const reopened=await DiceLibrary.create(repo),state=reopened.getState(),item=state.presets[0].dice[0];

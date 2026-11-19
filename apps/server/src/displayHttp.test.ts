@@ -27,6 +27,10 @@ describe('acesso da Tela da Mesa em rede local',()=>{
     const campaign=await json<{id:string}>(await call('/api/campaigns',{method:'POST',headers:jsonMaster,body:JSON.stringify({name:'Campanha aberta'})}));
     const otherCampaign=await json<{id:string}>(await call('/api/campaigns',{method:'POST',headers:jsonMaster,body:JSON.stringify({name:'Outra campanha'})}));
     const room=await json<{code:string}>(await call('/api/rooms',{method:'POST',headers:jsonMaster,body:JSON.stringify({campaignId:campaign.id,name:'Mesa pública'})}));
+    const ended=await json<{code:string}>(await call('/api/rooms',{method:'POST',headers:jsonMaster,body:JSON.stringify({campaignId:campaign.id,name:'Mesa encerrada'})}));
+    expect((await call(`/api/rooms/${ended.code}/end`,{method:'POST',headers:master})).ok).toBe(true);
+    expect(await json(await call('/api/open-rooms'))).toEqual({rooms:[{code:room.code,name:'Mesa pública'}]});
+    expect((await call(`/api/qr?code=${room.code}&ip=localhost`,{headers:master})).status).toBe(400);
     const otherFile=await json<{id:string}>(await call(`/api/references?${new URLSearchParams({campaignId:otherCampaign.id,name:'Outro mapa',category:'Mapas',visibility:'all',filename:'mapa.pdf'})}`,{method:'POST',headers:{...master,'Content-Type':'application/pdf'},body:pdf}));
     const joined=await json<{sessionToken:string}>(await call('/api/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:room.code,name:'Samuel'})}));
     const image=await sharp({create:{width:12,height:12,channels:3,background:'#667788'}}).png().toBuffer();

@@ -66,6 +66,8 @@ Cada gravação revisada referencia um polígono de `diceFlatModels.ts`. A posi�
 
 ### Dados 3D
 
+O 3D é a aparência padrão para dados sem modelo configurado. No editor, escolha **2D** para trocar o estilo daquele dado ou use **Voltar ao padrão** para restaurar o 3D.
+
 [Prévia ampliada](dados-3d-ampliados.png) · [Grade em 390 px](dados-3d-celular.png) · [Comparação lado a lado](dados-3d-comparacao.png)
 
 Os dados d4, d6, d8, d10, d12 e d20 usam projeções de sólidos convexos, com uma gravação por face visível. O gerador calcula a posição e o tamanho de cada gravação a partir dos vértices projetados. Para atualizar as coordenadas, execute `node scripts/generate-dice-geometry-3d.mjs` na raiz.

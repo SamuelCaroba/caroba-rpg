@@ -33,7 +33,18 @@ const port = Number(process.env.PORT || 4174);
 const diceDir = join(root,'apps','dice','dist');
 const sockets = new Map<WebSocket, Actor>();
 const displaySockets = new Map<WebSocket, string>();
-const currentIps = () => Object.values(networkInterfaces()).flat().filter(a=>a && a.family==='IPv4' && !a.internal).map(a=>a!.address).sort((a,b)=>rank(a)-rank(b));
+function localNetworkAddresses(){
+  return Object.entries(networkInterfaces()).flatMap(([name,addresses])=>(addresses??[])
+    .filter(address=>address.family==='IPv4'&&!address.internal&&!address.address.startsWith('169.254.'))
+    .map(address=>({name,ip:address.address})))
+    .sort((a,b)=>adapterPriority(a.name)-adapterPriority(b.name)||rank(a.ip)-rank(b.ip));
+}
+const currentIps=()=>[...new Set(localNetworkAddresses().map(address=>address.ip))];
+function adapterPriority(name:string){
+  if(/vpn|virtual|vmware|vbox|hyper-v|vethernet|wireguard|tailscale|zerotier|loopback/i.test(name))return 2;
+  if(/wi[ -]?fi|wireless|wlan/i.test(name))return 0;
+  return 1;
+}
 let discovery:ReturnType<typeof startDiscovery>|undefined;
 function rank(ip:string){if(ip.startsWith('192.168.'))return 0;if(/^172\.(1[6-9]|2\d|3[01])\./.test(ip))return 1;if(ip.startsWith('10.'))return 2;return 3;}
 const send = (ws: WebSocket, event: ServerEvent) => { if (ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify(event)); };
@@ -118,7 +129,10 @@ const server = createServer(async (req,res)=>{
       gmPairing=null;gmPairAttempts.delete(address);
       return json(res,200,{masterKey});
     }
-    if (path==='/api/info' && req.method==='GET') return json(res,200,discovery?.info()??{app:'caroba-rpg',ips:currentIps(),port});
+    if (path==='/api/info' && req.method==='GET') return json(res,200,{
+      ...(discovery?.info()??{app:'caroba-rpg',ips:currentIps(),port}),
+      interfaces:localNetworkAddresses()
+    });
     if (path==='/api/servers' && req.method==='GET') return json(res,200,{servers:await discovery?.list()??[]});
     if (path==='/api/map-presets' && req.method==='GET') return json(res,200,{presets:MAP_PRESETS.map(([name,label])=>({name,label,url:presetUrl(name),available:!!store.db.prepare('SELECT 1 FROM map_assets WHERE image=? AND pixel_width IS NOT NULL').get(presetUrl(name))}))});
     if (path==='/api/campaigns' && req.method==='GET') { if(!auth(req)) return json(res,401,{error:'Acesso do mestre necessário'}); return json(res,200,{campaigns:store.campaigns(),rooms:store.rooms()}); }
@@ -296,6 +310,10 @@ const server = createServer(async (req,res)=>{
       for(const [ws,id] of displaySockets)if(id===room.id){send(ws,{type:'roomClosed'});ws.close(4000,'Mesa encerrada');}
       return json(res,200,{closed:true});
     }
+    if (path==='/api/open-rooms' && req.method==='GET') {
+      const rooms=store.rooms().filter(room=>room.active).map(({code,name})=>({code,name}));
+      return json(res,200,{rooms});
+    }
     if (path==='/api/join' && req.method==='POST') {
       const input=JSON.parse((await body(req)).toString());
       if(typeof input.code!=='string'||typeof input.name!=='string'||!input.name.trim()||input.name.length>40) return json(res,400,{error:'Nome ou código inválido'});
@@ -306,8 +324,9 @@ const server = createServer(async (req,res)=>{
     if (path==='/api/qr' && req.method==='GET') {
       if(!auth(req)) return json(res,401,{error:'Acesso do mestre necessário'});
       const code=url.searchParams.get('code') || ''; if(!store.room(code)) return json(res,404,{error:'Sala inexistente'});
-      const ips=currentIps();const ip=url.searchParams.get('ip') || ips[0] || 'localhost';
-      if(ip!=='localhost'&&!ips.includes(ip)) return json(res,400,{error:'IP inválido'});
+      const ips=currentIps();
+      const ip=url.searchParams.get('ip') || ips[0];
+      if(!ip||!ips.includes(ip)) return json(res,400,{error:'Conecte o PC à rede dos jogadores e escolha um endereço de rede válido.'});
       const playerUrl=`http://${ip}:${port}/sala/${code}`;
       return json(res,200,{url:playerUrl,qr:await QRCode.toDataURL(playerUrl,{margin:1,width:320})});
     }

@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { indexedDB as fakeIndexedDB } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
+import type { Snapshot } from '@caroba/shared';
 
 vi.mock('./Grid',()=>({Grid:()=>null}));
 
@@ -24,11 +25,22 @@ describe('navegação com sala conectada',()=>{
     }
     vi.stubGlobal('WebSocket',MockSocket);
     vi.stubGlobal('indexedDB',fakeIndexedDB);
-    vi.stubGlobal('fetch',vi.fn(async(url:string)=>url==='/api/gm-session'?{ok:false}: {ok:true,json:async()=>({ips:['127.0.0.1']})}));
+    vi.stubGlobal('fetch',vi.fn(async(url:string)=>url==='/api/gm-session'?{ok:false}: {
+      ok:true,json:async()=>url.startsWith('/api/references')?{files:[],quickSlots:[]}:{ips:['127.0.0.1']}
+    }));
     document.body.innerHTML='<div id="root"></div>';
     await act(async()=>{await import('./main');});
     expect(sockets).toHaveLength(1);
-    expect(document.querySelector('.grid-stage .join input[aria-label="Código de quatro dígitos"]')).toBeTruthy();
+    expect(document.querySelector('.invited-player [role="status"]')?.textContent).toBe('Conectando à sala…');
+    expect(document.querySelector('.lan-server-picker')).toBeNull();
+    const snapshot:Snapshot={
+      room:{id:'r',campaignId:'c',code:'1234',name:'Mesa',revision:0,mode:'free',active:true},
+      scene:{id:'s',roomId:'r',name:'Cena inicial',position:0,size:'infinite'},
+      me:{role:'player',playerId:'p',name:'Jogador'},
+      players:[],characters:[],tokens:[],walls:[],terrain:[],effects:[],fog:[],texts:[],
+      map:{image:null,imageX:0,imageY:0,imageScale:1},sessionRolls:[],sheets:[]
+    };
+    await act(async()=>{sockets[0].onmessage?.(new MessageEvent('message',{data:JSON.stringify({type:'snapshot',data:snapshot})}));});
     const bar=()=>document.querySelector('.global-bottom-nav') as HTMLElement;
     expect([...bar().querySelectorAll('button')].map(button=>button.lastElementChild?.textContent)).toEqual(['Dados','Histórico','Arsenal','RPG']);
     const clickBar=async(label:string)=>{const button=[...bar().querySelectorAll('button')].find(node=>node.lastElementChild?.textContent===label) as HTMLButtonElement;expect(button).toBeTruthy();await act(async()=>{button.click();});};

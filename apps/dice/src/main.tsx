@@ -10,7 +10,7 @@ import { ArsenalEditor } from './ArsenalEditor';
 import { ArsenalIconArt } from './ArsenalIcon';
 import { dispatchRoll, rollDestinations } from './rollChannel';
 import { DiceArt } from './DiceArt';
-import { appearanceForDie, isStandardDie, modelsForDie } from './diceVisualModels';
+import { appearanceForDie, defaultDiceAppearance, modelsForDie } from './diceVisualModels';
 import { checkDieImage, useDieImage } from './DieImage';
 import type { DiceAppearance } from '@caroba/dice-core';
 import './style.css';
@@ -18,7 +18,7 @@ import './style.css';
 type Screen='dice'|'history'|'favorites';
 type Dialog='presets'|'addDie'|'dieAdded'|'existingDie'|'editDie'|'options'|'createPreset'|'editPreset'|'settings'|'importReview'|null;
 type DieFormState={sides:string;name:string;color:string;appearance:DiceAppearance;imageId?:string};
-const emptyDie:DieFormState={sides:'',name:'',color:'#55595b',appearance:'generic'};
+const emptyDie:DieFormState={sides:'',name:'',color:'#55595b',appearance:defaultDiceAppearance};
 
 class MemoryDiceRepository implements DiceRepository {
   private state:DiceState|null=null;
@@ -266,7 +266,7 @@ function App(){
           </div>
           <input ref={imageInput} tabIndex={-1} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" onChange={e=>{const file=e.target.files?.[0];if(file)void checkDieImage(file).then(()=>{setChosenImage(file);setDieForm(current=>({...current,imageId:undefined}));}).catch(err=>setError(message(err)));e.target.value='';}}/>
           <label>Cor<input type="color" value={dieForm.color} onChange={e=>setDieForm({...dieForm,color:e.target.value})}/></label>
-          <button className="secondary" onClick={()=>{if(selectedDefinition){setChosenImage(null);setDieForm(current=>({...current,color:dieColor({id:'',definitionId:selectedDefinition.id},selectedDefinition),appearance:isStandardDie(selectedDefinition.sides)?'classic':'generic',imageId:undefined}));}}}>Voltar ao padrão</button>
+          <button className="secondary" onClick={()=>{if(selectedDefinition){setChosenImage(null);setDieForm(current=>({...current,color:dieColor({id:'',definitionId:selectedDefinition.id},selectedDefinition),appearance:defaultDiceAppearance,imageId:undefined}));}}}>Voltar ao padrão</button>
         </>}
         {dialog==='addDie'&&<button className="primary" onClick={()=>void saveDie()}>Adicionar dado</button>}
       </div>}

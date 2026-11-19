@@ -85,11 +85,12 @@ describe('arsenal sem armazenamento local',()=>{
     await tap();
     expect(host.querySelector('[role="dialog"] h2')?.textContent).toBe('Editar dado');
     expect(host.querySelector('[role="dialog"] .dice-storage-notice')).toBeTruthy();
-    const model=[...host.querySelectorAll<HTMLButtonElement>('.appearance-option')].find(button=>button.querySelector('span')?.textContent==='3D')!;
+    const model=[...host.querySelectorAll<HTMLButtonElement>('.appearance-option')].find(button=>button.querySelector('span')?.textContent==='2D')!;
     await act(async()=>{model.click();});
     expect(model.getAttribute('aria-pressed')).toBe('true');
     await click(host,'Salvar dado');
     expect(document.activeElement).toBe(d20);
+    expect(d20.querySelector('.die-2d')).toBeTruthy();
     await click(host,'Concluir');
     await tap();
     const close=host.querySelector('.result-close');

@@ -49,7 +49,7 @@ it('abre Dados localmente sem servidor e mantém uma única navegação ao troca
   await fill(document.querySelector('.gm-mobile-pair input[maxlength="8"]') as HTMLInputElement,'ABCD1234');
   await act(async()=>{button('Acessar campanhas').click();});
   expect(document.querySelector('.gm-area')?.textContent).toContain('RPG A Ilha');
-  expect(document.querySelector('.gm-area')?.textContent).toContain('Iniciar sessão');
+  expect(document.querySelector('.gm-area')?.textContent).toContain('Criar sala nesta campanha');
   expect(document.querySelectorAll('nav.global-bottom-nav')).toHaveLength(1);
   vi.unstubAllGlobals();
 });
