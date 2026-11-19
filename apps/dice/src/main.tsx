@@ -4,6 +4,7 @@ import { DiceLibrary, MAX_MODIFIER, MAX_QUANTITY, MAX_SIDES, newId, parseExpress
 import { IndexedDbDiceRepository } from './storage';
 import { ArsenalBoundary } from './ArsenalBoundary';
 import { DieCard } from './DieCard';
+import { DiceDialog } from './DiceDialog';
 import { dieColor } from './diceColor';
 import { ArsenalEditor } from './ArsenalEditor';
 import { ArsenalIconArt } from './ArsenalIcon';
@@ -15,7 +16,7 @@ import type { DiceAppearance } from '@caroba/dice-core';
 import './style.css';
 
 type Screen='dice'|'history'|'favorites';
-type Dialog='presets'|'addDie'|'existingDie'|'editDie'|'options'|'createPreset'|'editPreset'|'settings'|'importReview'|null;
+type Dialog='presets'|'addDie'|'dieAdded'|'existingDie'|'editDie'|'options'|'createPreset'|'editPreset'|'settings'|'importReview'|null;
 type DieFormState={sides:string;name:string;color:string;appearance:DiceAppearance;imageId?:string};
 const emptyDie:DieFormState={sides:'',name:'',color:'#55595b',appearance:'generic'};
 
@@ -45,7 +46,7 @@ function App(){
   const [state,setState]=useState<DiceState|null>(null),[startupError,setStartupError]=useState(''),[error,setError]=useState('');
   const [screen,setScreen]=useState<Screen>('dice'),[dialog,setDialog]=useState<Dialog>(null),[menu,setMenu]=useState(false);
   const [itemId,setItemId]=useState(''),[editingFavorite,setEditingFavorite]=useState<FavoriteRoll|'new'|null>(null),[result,setResult]=useState<HistoryEntry|null>(null);
-  useEffect(()=>{const back=(event:Event)=>{if(dialog){event.preventDefault();setDialog(null);}else if(result){event.preventDefault();setResult(null);}else if(editingFavorite){event.preventDefault();setEditingFavorite(null);}else if(menu){event.preventDefault();setMenu(false);}else if(screen!=='dice'){event.preventDefault();setScreen('dice');}};window.addEventListener('caroba:back',back);return()=>window.removeEventListener('caroba:back',back);},[dialog,result,editingFavorite,menu,screen]);
+  const [editingDice,setEditingDice]=useState(false);
   const [quantityText,setQuantityText]=useState('1'),[modifierText,setModifierText]=useState('+0');
   const [visibleHistoryCount,setVisibleHistoryCount]=useState(100);
   const [dieForm,setDieForm]=useState<DieFormState>(emptyDie),[presetName,setPresetName]=useState(''),[copyPreset,setCopyPreset]=useState(false);
@@ -54,6 +55,29 @@ function App(){
   const [historyLimit,setHistoryLimit]=useState('500'),[haptics,setHaptics]=useState(false),[reorder,setReorder]=useState(false),[dropIndex,setDropIndex]=useState<number|null>(null);
   const [storageMessage,setStorageMessage]=useState('');
   const [storageFailed,setStorageFailed]=useState(false);
+  useEffect(()=>{
+    const back=(event:Event)=>{
+      if(event.defaultPrevented)return;
+      const keyboard=event instanceof KeyboardEvent;
+      if(keyboard&&event.key!=='Escape')return;
+      if(result)setResult(null);
+      else if(dialog)setDialog(null);
+      else if(editingFavorite)setEditingFavorite(null);
+      else if(menu){setMenu(false);menuButton.current?.focus();}
+      else if(screen==='dice'&&(editingDice||reorder)){
+        setEditingDice(false);setReorder(false);menuButton.current?.focus();
+      }else if(!keyboard&&screen!=='dice')setScreen('dice');
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('caroba:back',back);
+    window.addEventListener('keydown',back);
+    return()=>{
+      window.removeEventListener('caroba:back',back);
+      window.removeEventListener('keydown',back);
+    };
+  },[dialog,result,editingFavorite,menu,screen,editingDice,reorder]);
+  useEffect(()=>{if(screen!=='dice'){setEditingDice(false);setReorder(false);}},[screen]);
   const roomConnectedRef=useRef(false);
   const screenScroll=useRef<Record<Screen,number>>({dice:0,history:0,favorites:0});
   const restoreScroll=(screen:Screen)=>(element:HTMLElement|null)=>{if(element)element.scrollTop=screenScroll.current[screen];};
@@ -68,7 +92,7 @@ function App(){
     };
     startupLibrary.then(({instance,persistent})=>{
       ready(instance);
-      if(active&&!persistent){setStorageFailed(true);setError('Armazenamento local indisponível. O Dice continua funcionando, mas nada será salvo neste aparelho.');}
+      if(active&&!persistent)setStorageFailed(true);
     }).catch(e=>{if(active)setStartupError(message(e));});
     return()=>{active=false;unsubscribe?.();};
   },[]);
@@ -126,7 +150,11 @@ function App(){
   }
   function openOptions(id:string){setItemId(id);setDialog('options');}
   async function saveDie(){
-    if(dialog==='addDie'){if(apply(()=>library.current!.addDie({sides:Number(dieForm.sides)}))){setDialog(null);setReorder(false);}return;}
+    if(dialog==='addDie'){
+      const id=run(()=>library.current!.addDie({sides:Number(dieForm.sides)}));
+      if(id){setItemId(id);setDialog('dieAdded');setReorder(false);}
+      return;
+    }
     const preset=editedDicePreset.current;
     if(!preset)return;
     try{
@@ -144,33 +172,39 @@ function App(){
   async function loadImport(file:File){try{if(file.size>2_000_000)throw Error('Arquivo maior que 2 MB.');const json=await file.text(),bundle=parsePresetBundle(json);setImportCandidate({json,presets:bundle.presets.length,dice:bundle.definitions.length});setDialog('importReview');}catch(e){setError(message(e));}}
   const active=state?.presets.find(p=>p.id===state.activePresetId);
   const selectedItem=active?.dice.find(d=>d.id===itemId),selectedDefinition=state?.definitions.find(d=>d.id===selectedItem?.definitionId);
-  function menuAction(action:()=>void){setMenu(false);action();}
+  function menuAction(action:()=>void){menuButton.current?.focus();setMenu(false);action();}
+  const storageWarning=storageFailed&&<p className="dice-storage-notice" role="status">Armazenamento local indisponível. Alterações duram só até fechar esta página.</p>;
   if(startupError)return <main className="startup"><h1>Caroba Dice</h1><p>{startupError}</p><p>Confira se o navegador permite armazenamento local e recarregue a página.</p></main>;
   if(!state||!active)return <div className={`dice-app ${window.parent!==window?'embedded':''}`} aria-busy="true" aria-label="Preparando Dice"><header className="app-header"><div className="brand-copy"><strong>CAROBA DICE</strong><span>Clássico · toque e role</span></div><button className="header-menu" aria-label="Abrir menu" disabled>⋮</button></header></div>;
-  if(editingFavorite)return <div className={`dice-app ${window.parent!==window?'embedded':''}`}><ArsenalBoundary onReset={()=>{setEditingFavorite(null);setScreen('favorites');}}><ArsenalEditor key={editingFavorite==='new'?'new':editingFavorite.id} favorite={editingFavorite==='new'?undefined:editingFavorite} definitions={state.definitions} onBack={()=>setEditingFavorite(null)} onSave={input=>{if(apply(()=>library.current!.saveArsenalItem(input,editingFavorite==='new'?undefined:editingFavorite)))setEditingFavorite(null);}}/></ArsenalBoundary>{error&&<button className="error-toast" role="alert" onClick={()=>setError('')}>{error} ×</button>}</div>;
+  if(editingFavorite)return <div className={`dice-app ${window.parent!==window?'embedded':''}`}><ArsenalBoundary onReset={()=>{setEditingFavorite(null);setScreen('favorites');}}><ArsenalEditor key={editingFavorite==='new'?'new':editingFavorite.id} favorite={editingFavorite==='new'?undefined:editingFavorite} definitions={state.definitions} onBack={()=>setEditingFavorite(null)} onSave={input=>{if(apply(()=>library.current!.saveArsenalItem(input,editingFavorite==='new'?undefined:editingFavorite)))setEditingFavorite(null);}}/></ArsenalBoundary>{storageWarning}{error&&<button className="error-toast" role="alert" onClick={()=>setError('')}>{error} ×</button>}</div>;
   return <div className={`dice-app ${window.parent!==window?'embedded':''}`}>
     <header className="app-header"><div className="brand-copy"><strong>CAROBA DICE</strong><span>{screen==='dice'?`${active.name} · toque e role`:screen==='history'?'Suas rolagens':'Rolagens salvas'}</span></div>{window.parent!==window&&<button className="back-to-rpg" onClick={()=>window.parent.postMessage({source:'caroba-dice',type:'back'},location.origin)}>← Mesa RPG</button>}<button ref={menuButton} className="header-menu" aria-label="Abrir menu" aria-expanded={menu} onClick={()=>{const rect=menuButton.current?.getBoundingClientRect();if(rect)setMenuPosition({top:rect.bottom+4,left:Math.max(8,Math.min(window.innerWidth-268,rect.left+rect.width/2-130))});setMenu(!menu);}}>⋮</button></header>
+    {storageWarning}
     {menu&&<><button className="menu-shade" aria-label="Fechar menu" onClick={()=>setMenu(false)}/><nav className="menu-list" style={menuPosition} aria-label="Menu do Dice">
       <button onClick={()=>menuAction(()=>setDialog('presets'))}>Preset de dados</button>
       <button onClick={()=>menuAction(()=>{setPresetName('');setCopyPreset(false);setDialog('createPreset');})}>Criar novo preset</button>
       <button onClick={()=>menuAction(openAdd)}>Adicionar dado</button>
+      <button onClick={()=>menuAction(()=>{setScreen('dice');setReorder(false);setEditingDice(true);})}>Editar dados</button>
       <button onClick={()=>menuAction(()=>{setHistoryLimit(String(state.settings.historyLimit));setHaptics(state.settings.haptics);setDialog('settings');})}>Configurações</button>
     </nav></>}
-    <input ref={fileInput} className="visually-hidden" type="file" accept="application/json,.json" onChange={e=>{const file=e.target.files?.[0];if(file)void loadImport(file);e.target.value='';}}/>
+    <input ref={fileInput} tabIndex={-1} className="visually-hidden" type="file" accept="application/json,.json" onChange={e=>{const file=e.target.files?.[0];if(file)void loadImport(file);e.target.value='';}}/>
     {screen==='dice'&&<>
+      {editingDice&&<div className="reorder-banner"><span>Toque em um dado para personalizar.</span><button onClick={()=>{setEditingDice(false);menuButton.current?.focus();}}>Concluir</button></div>}
       {reorder&&<div className="reorder-banner"><span>Segure e arraste um dado para mudar a ordem. Segure e solte para ver outras opções.</span><button onClick={()=>setReorder(false)}>Concluir</button></div>}
-      <main className="dice-scroll" ref={restoreScroll('dice')} onScroll={event=>{screenScroll.current.dice=event.currentTarget.scrollTop;}}><div className="dice-grid">{active.dice.map((item,index)=>{const definition=state.definitions.find(d=>d.id===item.definitionId);return definition&&<DieCard key={item.id} item={item} definition={definition} index={index} reorder={reorder} dropIndex={dropIndex} onRoll={rollItem} onOptions={openOptions} onMove={(id,to)=>run(()=>library.current!.moveItem(id,to))} onDropHint={setDropIndex} loadImage={loadImage}/>;})}</div>
+      <main className="dice-scroll" ref={restoreScroll('dice')} onScroll={event=>{screenScroll.current.dice=event.currentTarget.scrollTop;}}><div className="dice-grid">{active.dice.map((item,index)=>{const definition=state.definitions.find(d=>d.id===item.definitionId);return definition&&<DieCard key={item.id} item={item} definition={definition} index={index} reorder={reorder} dropIndex={dropIndex} onRoll={editingDice?openEdit:rollItem} editing={editingDice} onOptions={openOptions} onMove={(id,to)=>run(()=>library.current!.moveItem(id,to))} onDropHint={setDropIndex} loadImage={loadImage}/>;})}</div>
         {active.dice.length===0&&<div className="empty-state"><strong>Preset vazio</strong><p>Adicione um dado para começar.</p><button onClick={openAdd}>+ Adicionar dado</button></div>}
       </main>
       <footer className="roll-controls"><div className="control"><label htmlFor="quantity">Quantidade</label><div className="stepper"><button aria-label="Diminuir quantidade" onClick={()=>setQuantityText(String(Math.max(1,Number(quantityText||1)-1)))}>−</button><input id="quantity" inputMode="numeric" type="text" value={quantityText} onChange={e=>{if(/^\d*$/.test(e.target.value))setQuantityText(e.target.value);}} onBlur={()=>setQuantityText(String(Math.max(1,Math.min(MAX_QUANTITY,Number(quantityText)||1))))}/><button aria-label="Aumentar quantidade" onClick={()=>setQuantityText(String(Math.min(MAX_QUANTITY,Number(quantityText||1)+1)))}>+</button></div></div><div className="control"><label htmlFor="modifier">Modificador</label><div className="stepper"><button aria-label="Diminuir modificador" onClick={()=>setModifierText(signed(Math.max(-MAX_MODIFIER,Number(modifierText||0)-1)))}>−</button><input id="modifier" inputMode="numeric" type="text" value={modifierText} onChange={e=>{if(/^[+-]?\d*$/.test(e.target.value))setModifierText(e.target.value);}} onFocus={e=>e.target.select()} onBlur={()=>setModifierText(signed(Math.max(-MAX_MODIFIER,Math.min(MAX_MODIFIER,Number(modifierText)||0))))}/><button aria-label="Aumentar modificador" onClick={()=>setModifierText(signed(Math.min(MAX_MODIFIER,Number(modifierText||0)+1)))}>+</button></div></div></footer>
     </>}
     {screen==='history'&&<main className="list-screen" ref={restoreScroll('history')} onScroll={event=>{screenScroll.current.history=event.currentTarget.scrollTop;}}><div className="section-heading"><h1>Histórico</h1><button disabled={!state.history.length} onClick={()=>{if(confirm('Limpar todo o histórico?'))run(()=>library.current!.clearHistory());}}>Limpar</button></div>{state.history.length===0?<div className="empty-state">As rolagens aparecerão aqui.</div>:<>{state.history.slice(0,visibleHistoryCount).map(h=><article className="history-row" key={h.id}><button className="history-details" onClick={()=>setResult(h)} aria-label={`Ver detalhes de ${h.expression}`}><span><time>{new Date(h.createdAt).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</time><strong>{h.label?`${h.label} · `:''}{h.expression}</strong><small>{h.rolls.slice(0,24).join(', ')}{h.rolls.length>24?` … +${h.rolls.length-24}`:''}</small></span><b>{h.total}</b></button><div className="row-actions"><button onClick={()=>repeatRoll(h)}>Repetir</button><button aria-label={`Remover rolagem ${h.expression}`} onClick={()=>run(()=>library.current!.removeHistory(h.id))}>×</button></div></article>)}{visibleHistoryCount<state.history.length&&<button className="load-more" onClick={()=>setVisibleHistoryCount(count=>count+100)}>Mostrar mais rolagens</button>}</>}</main>}
-    {screen==='favorites'&&<main className="list-screen" ref={restoreScroll('favorites')} onScroll={event=>{screenScroll.current.favorites=event.currentTarget.scrollTop;}}><div className="section-heading"><h1>Arsenal</h1><button onClick={()=>openFavorite()}>+ Salvar rolagem</button></div>{storageFailed&&<p className="storage-warning">Arsenal local indisponível: os itens não serão salvos neste aparelho.</p>}<ArsenalBoundary onReset={()=>setScreen('dice')}>{state.favorites.length===0?<div className="empty-state">Salve uma rolagem para acessá-la com um toque.</div>:state.favorites.map(f=><article className="favorite-row" key={f.id}><button className="favorite-roll" onClick={()=>rollFavorite(f.id)}><ArsenalIconArt icon={f.icon??'sword'}/><span><strong>{f.name}</strong><small>{f.expression}</small></span></button><button aria-label={`Editar ${f.name}`} onClick={()=>openFavorite(f)}>Editar</button><button aria-label={`Remover ${f.name}`} onClick={()=>run(()=>library.current!.removeFavorite(f.id))}>×</button></article>)}</ArsenalBoundary></main>}
+    {screen==='favorites'&&<main className="list-screen" ref={restoreScroll('favorites')} onScroll={event=>{screenScroll.current.favorites=event.currentTarget.scrollTop;}}><div className="section-heading"><h1>Arsenal</h1><button onClick={()=>openFavorite()}>+ Salvar rolagem</button></div><ArsenalBoundary onReset={()=>setScreen('dice')}>{state.favorites.length===0?<div className="empty-state">Salve uma rolagem para acessá-la com um toque.</div>:state.favorites.map(f=><article className="favorite-row" key={f.id}><button className="favorite-roll" onClick={()=>rollFavorite(f.id)}><ArsenalIconArt icon={f.icon??'sword'}/><span><strong>{f.name}</strong><small>{f.expression}</small></span></button><button aria-label={`Editar ${f.name}`} onClick={()=>openFavorite(f)}>Editar</button><button aria-label={`Remover ${f.name}`} onClick={()=>run(()=>library.current!.removeFavorite(f.id))}>×</button></article>)}</ArsenalBoundary></main>}
     <nav className="bottom-nav" aria-label="Áreas do Caroba Dice"><button className={screen==='dice'?'active':''} aria-current={screen==='dice'?'page':undefined} onClick={()=>setScreen('dice')}><span className="nav-icon" aria-hidden="true">◇</span><span>Dados</span></button><button className={screen==='history'?'active':''} aria-current={screen==='history'?'page':undefined} onClick={()=>setScreen('history')}><span className="nav-icon" aria-hidden="true">▤</span><span>Histórico</span></button><button className={screen==='favorites'?'active':''} aria-current={screen==='favorites'?'page':undefined} onClick={()=>setScreen('favorites')}><span className="nav-icon" aria-hidden="true">✦</span><span>Arsenal</span></button></nav>
-    {dialog&&<div className="overlay" onPointerDown={e=>{if(e.target===e.currentTarget)setDialog(null);}}><section className="dialog" role="dialog" aria-modal="true" aria-label={dialogTitle(dialog)}><div className="dialog-head"><h2>{dialogTitle(dialog)}</h2><button aria-label="Fechar" onClick={()=>setDialog(null)}>×</button></div>
+    {dialog&&<DiceDialog title={dialogTitle(dialog)} onClose={()=>setDialog(null)}>
+      {(dialog==='editDie'||dialog==='addDie')&&storageWarning}
+      {error&&<p className="dice-dialog-error" role="alert">{error}</p>}
       {dialog==='presets'&&<div className="dialog-body preset-list">{state.presets.map(p=><button key={p.id} onClick={()=>{run(()=>library.current!.setActivePreset(p.id));setDialog(null);setScreen('dice');}}><span>{p.id===active.id?'✓':' '}</span>{p.name}<small>{p.dice.length} dados</small></button>)}<button className="primary" onClick={()=>{setPresetName('');setCopyPreset(false);setDialog('createPreset');}}>+ Novo preset</button></div>}
       {(dialog==='addDie'||dialog==='editDie')&&<div className="dialog-body form">
-        {dialog==='addDie'?<label>Número de lados<input autoFocus inputMode="numeric" type="number" min="1" max={MAX_SIDES} value={dieForm.sides} onChange={e=>setDieForm({...dieForm,sides:e.target.value})} placeholder="14000"/></label>:<>
+        {dialog==='addDie'?<label>Número de lados<input data-initial-focus inputMode="numeric" type="number" min="1" max={MAX_SIDES} value={dieForm.sides} onChange={e=>setDieForm({...dieForm,sides:e.target.value})} placeholder="14000"/></label>:<>
           <p className="option-subtitle">d{selectedDefinition?.sides}</p>
           <label>Nome opcional<input maxLength={80} value={dieForm.name} onChange={e=>setDieForm({...dieForm,name:e.target.value})} placeholder="Ex.: Cientista"/></label>
           <div className="appearance-heading">Aparência</div>
@@ -179,28 +213,34 @@ function App(){
           </div>
           <div className="appearance-grid" role="group" aria-label="Modelos de aparência">
             {modelsForDie(selectedDefinition?.sides??0).map(model=><button key={model.id} className={`appearance-option ${!dieForm.imageId&&!chosenImage&&dieForm.appearance===model.id?'selected':''}`} aria-pressed={!dieForm.imageId&&!chosenImage&&dieForm.appearance===model.id} onClick={()=>{setChosenImage(null);setDieForm(current=>({...current,appearance:model.id,imageId:undefined}));}}><DiceArt sides={selectedDefinition?.sides??0} color={dieForm.color} icon="none" visual={model.id==='generic'?'card':'facet'} appearance={model.id}/><span>{model.name}</span></button>)}
-            <button className={`appearance-option image-option ${dieForm.imageId||chosenImage?'selected':''}`} aria-pressed={Boolean(dieForm.imageId||chosenImage)} onClick={()=>imageInput.current?.click()}>{imagePreview||storedPreview?<img src={imagePreview||storedPreview||undefined} alt=""/>:<span className="image-plus">＋</span>}<span>Imagem personalizada</span></button>
+            <button className={`appearance-option image-option ${dieForm.imageId||chosenImage?'selected':''}`} aria-pressed={Boolean(dieForm.imageId||chosenImage)} disabled={storageFailed} onClick={()=>imageInput.current?.click()}>{imagePreview||storedPreview?<img src={imagePreview||storedPreview||undefined} alt=""/>:<span className="image-plus">＋</span>}<span>{storageFailed?'Imagem indisponível':'Imagem personalizada'}</span></button>
           </div>
-          <input ref={imageInput} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" onChange={e=>{const file=e.target.files?.[0];if(file)void checkDieImage(file).then(()=>{setChosenImage(file);setDieForm(current=>({...current,imageId:undefined}));}).catch(err=>setError(message(err)));e.target.value='';}}/>
+          <input ref={imageInput} tabIndex={-1} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" onChange={e=>{const file=e.target.files?.[0];if(file)void checkDieImage(file).then(()=>{setChosenImage(file);setDieForm(current=>({...current,imageId:undefined}));}).catch(err=>setError(message(err)));e.target.value='';}}/>
           <label>Cor<input type="color" value={dieForm.color} onChange={e=>setDieForm({...dieForm,color:e.target.value})}/></label>
           <button className="secondary" onClick={()=>{if(selectedDefinition){setChosenImage(null);setDieForm(current=>({...current,color:dieColor({id:'',definitionId:selectedDefinition.id},selectedDefinition),appearance:isStandardDie(selectedDefinition.sides)?'classic':'generic',imageId:undefined}));}}}>Voltar ao padrão</button>
         </>}
-        <button className="primary" onClick={()=>void saveDie()}>{dialog==='addDie'?'Adicionar dado':'Salvar dado'}</button>
+        {dialog==='addDie'&&<button className="primary" onClick={()=>void saveDie()}>Adicionar dado</button>}
       </div>}
-      {dialog==='existingDie'&&<div className="dialog-body preset-list">{state.definitions.map(d=><button key={d.id} onClick={()=>{if(run(()=>library.current!.addExistingDie(d.id))){setDialog(null);}}}><span>✦</span>{d.name}<small>d{d.sides}</small></button>)}</div>}
-      {dialog==='options'&&selectedItem&&selectedDefinition&&<div className="dialog-body option-list"><p className="option-subtitle">{selectedItem.name||selectedDefinition.name} · d{selectedDefinition.sides}</p><button onClick={()=>openEdit(itemId)}>Editar</button><button onClick={()=>{setDialog(null);setReorder(true);}}>Mover arrastando</button><button className="danger" onClick={()=>{run(()=>library.current!.removeItem(itemId));setDialog(null);}}>Remover do preset</button></div>}
-      {dialog==='createPreset'&&<div className="dialog-body form"><label>Nome do preset<input autoFocus maxLength={80} value={presetName} onChange={e=>setPresetName(e.target.value)} placeholder="Meu RPG"/></label><label className="checkbox"><input type="checkbox" checked={copyPreset} onChange={e=>setCopyPreset(e.target.checked)}/> Copiar dados do preset atual</label><button className="primary" onClick={()=>{const id=run(()=>library.current!.createPreset(presetName,copyPreset));if(id){setDialog(null);setScreen('dice');}}}>Criar preset</button></div>}
-      {dialog==='editPreset'&&<div className="dialog-body form"><label>Nome<input autoFocus maxLength={80} value={presetName} onChange={e=>setPresetName(e.target.value)}/></label><button className="primary" onClick={()=>{if(apply(()=>library.current!.renamePreset(active.id,presetName)))setDialog(null);}}>Salvar nome</button><p>Para editar um dado, segure-o. A ordem pode ser alterada no menu Reorganizar dados.</p><button className="danger" disabled={state.presets.length===1} onClick={()=>{if(confirm(`Excluir o preset ${active.name}? Os dados em outros presets serão mantidos.`)){if(apply(()=>library.current!.deletePreset(active.id)))setDialog(null);}}}>Excluir preset</button></div>}
+      {dialog==='editDie'&&<div className="dialog-actions"><button className="primary" onClick={()=>void saveDie()}>Salvar dado</button></div>}
+      {dialog==='dieAdded'&&<div className="dialog-body form">
+        <p>Seu dado já está na grade.</p>
+        <button className="primary" data-initial-focus onClick={()=>openEdit(itemId)}>Personalizar</button>
+        <button className="secondary" onClick={()=>setDialog(null)}>Concluir</button>
+      </div>}
+      {dialog==='existingDie' &&<div className="dialog-body preset-list">{state.definitions.map(d=><button key={d.id} onClick={()=>{if(run(()=>library.current!.addExistingDie(d.id))){setDialog(null);}}}><span>✦</span>{d.name}<small>d{d.sides}</small></button>)}</div>}
+      {dialog==='options'&&selectedItem&&selectedDefinition&&<div className="dialog-body option-list"><p className="option-subtitle">{selectedItem.name||selectedDefinition.name} · d{selectedDefinition.sides}</p><button onClick={()=>openEdit(itemId)}>Editar</button><button onClick={()=>{setDialog(null);setEditingDice(false);setReorder(true);}}>Mover arrastando</button><button className="danger" onClick={()=>{run(()=>library.current!.removeItem(itemId));setDialog(null);}}>Remover do preset</button></div>}
+      {dialog==='createPreset'&&<div className="dialog-body form"><label>Nome do preset<input data-initial-focus maxLength={80} value={presetName} onChange={e=>setPresetName(e.target.value)} placeholder="Meu RPG"/></label><label className="checkbox"><input type="checkbox" checked={copyPreset} onChange={e=>setCopyPreset(e.target.checked)}/> Copiar dados do preset atual</label><button className="primary" onClick={()=>{const id=run(()=>library.current!.createPreset(presetName,copyPreset));if(id){setDialog(null);setScreen('dice');}}}>Criar preset</button></div>}
+      {dialog==='editPreset'&&<div className="dialog-body form"><label>Nome<input data-initial-focus maxLength={80} value={presetName} onChange={e=>setPresetName(e.target.value)}/></label><button className="primary" onClick={()=>{if(apply(()=>library.current!.renamePreset(active.id,presetName)))setDialog(null);}}>Salvar nome</button><p>Para editar um dado, segure-o. A ordem pode ser alterada no menu Reorganizar dados.</p><button className="danger" disabled={state.presets.length===1} onClick={()=>{if(confirm(`Excluir o preset ${active.name}? Os dados em outros presets serão mantidos.`)){if(apply(()=>library.current!.deletePreset(active.id)))setDialog(null);}}}>Excluir preset</button></div>}
       {dialog==='settings'&&<div className="dialog-body form"><label>Limite do histórico (20 a 5000)<input inputMode="numeric" type="number" min="20" max="5000" value={historyLimit} onChange={e=>setHistoryLimit(e.target.value)}/></label><label className="checkbox"><input type="checkbox" checked={haptics} onChange={e=>setHaptics(e.target.checked)}/> Vibração curta ao rolar (se disponível)</label><button className="primary" onClick={()=>{if(apply(()=>library.current!.setSettings({historyLimit:Number(historyLimit),haptics})))setDialog(null);}}>Salvar configurações</button><button className="secondary" onClick={async()=>{try{if(!navigator.storage?.persist)throw Error('Seu navegador não oferece esta opção aqui.');const granted=await navigator.storage.persist();setStorageMessage(granted?'Armazenamento persistente ativado.':'O navegador não concedeu armazenamento persistente. Exporte presets para backup.');}catch(e){setStorageMessage(message(e));}}}>Solicitar armazenamento persistente</button>{storageMessage&&<small>{storageMessage}</small>}</div>}
       {dialog==='importReview'&&importCandidate&&<div className="dialog-body form"><p>Arquivo validado: <strong>{importCandidate.presets} presets</strong> e <strong>{importCandidate.dice} dados</strong>.</p><p>A importação substituirá os presets e favoritos atuais. Histórico e configurações serão mantidos.</p><button className="primary" onClick={()=>{if(apply(()=>library.current!.importPresets(importCandidate.json))){setDialog(null);setScreen('dice');}}}>Importar</button></div>}
-    </section></div>}
-    {result&&<div className="overlay result-overlay" onPointerDown={e=>{if(e.target===e.currentTarget)setResult(null);}}><section className="result-dialog" role="dialog" aria-modal="true" aria-label="Resultado da rolagem">{result.label&&<div className="result-label">{result.label}</div>}<div className="result-expression">{result.expression}</div><div className={`result-total ${String(result.total).length>8?'compact':''}`}>{result.total}</div>{result.parts&&result.parts.length>1?<div className="result-parts">{result.parts.map((part,index)=><div key={index}><strong>{part.expression}</strong><span>{part.rolls.join(', ')} → {part.total}</span></div>)}</div>:<div className="result-rolls">{result.rolls.join(', ')}</div>}</section></div>}
-    {error&&<button className="error-toast" role="alert" onClick={()=>setError('')}>{error} ×</button>}
+    </DiceDialog>}
+    {result&&<DiceDialog title="Resultado da rolagem" result onClose={()=>setResult(null)}><div className="result-content">{result.label&&<div className="result-label">{result.label}</div>}<div className="result-expression">{result.expression}</div><div className={`result-total ${String(result.total).length>8?'compact':''}`}>{result.total}</div>{result.parts&&result.parts.length>1?<div className="result-parts">{result.parts.map((part,index)=><div key={index}><strong>{part.expression}</strong><span>{part.rolls.join(', ')} → {part.total}</span></div>)}</div>:<div className="result-rolls">{result.rolls.join(', ')}</div>}</div><button className="result-close" data-initial-focus onClick={()=>setResult(null)}>Fechar</button></DiceDialog>}
+    {!dialog&&error&&<button className="error-toast" role="alert" onClick={()=>setError('')}>{error} ×</button>}
   </div>;
 }
 function signed(n:number){return n>=0?`+${n}`:String(n);}
 function message(error:unknown){return error instanceof Error?error.message:String(error);}
-function dialogTitle(dialog:Dialog){return ({presets:'Preset de dados',addDie:'Adicionar dado',existingDie:'Dados já criados',editDie:'Editar dado',options:'Opções do dado',createPreset:'Novo preset',editPreset:'Editar preset',settings:'Configurações',importReview:'Importar presets'} as Record<string,string>)[dialog||'']||'';}
+function dialogTitle(dialog:Dialog){return ({presets:'Preset de dados',addDie:'Adicionar dado',dieAdded:'Dado adicionado',existingDie:'Dados já criados',editDie:'Editar dado',options:'Opções do dado',createPreset:'Novo preset',editPreset:'Editar preset',settings:'Configurações',importReview:'Importar presets'} as Record<string,string>)[dialog||'']||'';}
 createRoot(document.getElementById('root')!).render(<App/>);
 const nativeWebView=(window as Window & {Capacitor?:{isNativePlatform?:()=>boolean}}).Capacitor?.isNativePlatform?.()===true||(window.parent!==window&&(window.parent as Window & {Capacitor?:{isNativePlatform?:()=>boolean}}).Capacitor?.isNativePlatform?.()===true);
 if(!nativeWebView&&import.meta.env.PROD&&'serviceWorker' in navigator&&globalThis.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});

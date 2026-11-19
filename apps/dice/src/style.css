@@ -84,3 +84,11 @@
 .special-mark { fill:none;stroke:#f4d29f;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round }
 .dice-grid .die-label.die-label-long { font-size:clamp(11px,3.4vw,15px);line-height:1.4 }
 .art-edges{fill:none;stroke:#f3edde;stroke-opacity:.64;stroke-width:.68;stroke-linejoin:round}.art-bevel{fill:none;stroke:#151b24;stroke-opacity:.65;stroke-width:2;stroke-linejoin:round}
+.dice-storage-notice,.dice-dialog-error{flex:none;margin:0;padding:9px 15px;border-bottom:1px solid #696969;background:#383434;color:#ead2c8;font-size:13px;line-height:1.35}
+.arsenal-editor-body~.dice-storage-notice{border-bottom:0;border-top:1px solid #696969;padding-bottom:calc(9px + env(safe-area-inset-bottom))}
+.dice-dialog-error{color:#fff;background:#694747}
+.dialog-actions{flex:none;padding:10px 16px 13px;border-top:1px solid #666}
+.dialog-actions button,.result-close{width:100%;min-height:48px;padding:10px 14px;background:#ddd;color:#222;border:0;font-weight:600}
+.result-dialog{display:flex;flex-direction:column;overflow:hidden}
+.result-content{min-height:0;overflow:auto}
+.result-close{flex:none;margin-top:18px}
