@@ -310,6 +310,10 @@ const server = createServer(async (req,res)=>{
       for(const [ws,id] of displaySockets)if(id===room.id){send(ws,{type:'roomClosed'});ws.close(4000,'Mesa encerrada');}
       return json(res,200,{closed:true});
     }
+    if (path==='/api/open-rooms' && req.method==='GET') {
+      const rooms=store.rooms().filter(room=>room.active).map(({code,name})=>({code,name}));
+      return json(res,200,{rooms});
+    }
     if (path==='/api/join' && req.method==='POST') {
       const input=JSON.parse((await body(req)).toString());
       if(typeof input.code!=='string'||typeof input.name!=='string'||!input.name.trim()||input.name.length>40) return json(res,400,{error:'Nome ou código inválido'});
