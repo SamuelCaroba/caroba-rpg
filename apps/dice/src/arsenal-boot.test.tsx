@@ -5,8 +5,21 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArsenalBoundary } from './ArsenalBoundary';
 
+const {roots}=vi.hoisted(()=>({roots:[] as ReturnType<typeof createRoot>[]}));
+vi.mock('react-dom/client',async importOriginal=>{
+  const client=await importOriginal<typeof import('react-dom/client')>();
+  return {...client,createRoot(...args:Parameters<typeof createRoot>){
+    const root=client.createRoot(...args);
+    roots.push(root);
+    return root;
+  }};
+});
+
 describe('arsenal sem armazenamento local',()=>{
-  afterEach(()=>{document.body.innerHTML='';vi.unstubAllGlobals();vi.resetModules();});
+  afterEach(async()=>{
+    await act(async()=>{for(const root of roots.splice(0))root.unmount();});
+    document.body.innerHTML='';vi.unstubAllGlobals();vi.resetModules();
+  });
   async function boot(){
     (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
     vi.stubGlobal('indexedDB',undefined);vi.stubGlobal('crypto',webcrypto);
@@ -21,10 +34,10 @@ describe('arsenal sem armazenamento local',()=>{
     const host=await boot();
     expect(host.textContent).toContain('CAROBA DICE');
     expect(host.textContent).toContain('Dados');
-    expect(host.querySelector('.error-toast')?.textContent).toContain('Armazenamento local indisponível');
+    expect(host.querySelector('.dice-storage-notice')?.textContent).toContain('Armazenamento local indisponível');
     await clickNav(host,'Arsenal');
     expect(host.textContent).toContain('Salve uma rolagem para acessá-la com um toque.');
-    expect(host.querySelector('.storage-warning')).toBeTruthy();
+    expect(host.querySelector('.dice-storage-notice')).toBeTruthy();
   });
   it('mantém a rolagem comum local e sem seletor de destino nas três abas',async()=>{
     const host=await boot();
@@ -51,6 +64,66 @@ describe('arsenal sem armazenamento local',()=>{
     await click(host,'Salvar');
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,50));});
     expect(host.textContent).toContain('Soco');
+  });
+  it('edita por toque, volta a rolar e fecha o resultado sem perder o foco',async()=>{
+    const host=await boot();
+    const menu=host.querySelector<HTMLButtonElement>('[aria-label="Abrir menu"]')!;
+    await act(async()=>{menu.click();});
+    await click(host,'Editar dados');
+    const d20=host.querySelector<HTMLElement>('[aria-label^="d20, dado de 20 lados"]')!;
+    d20.setPointerCapture=()=>{};
+    const tap=async()=>act(async()=>{
+      for(const type of ['pointerdown','pointerup']){
+        const event=new Event(type,{bubbles:true});
+        Object.assign(event,{pointerId:1,pointerType:'touch',clientX:10,clientY:10});
+        d20.dispatchEvent(event);
+      }
+    });
+    const key=async(value:string)=>act(async()=>{
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true}));
+    });
+    await tap();
+    expect(host.querySelector('[role="dialog"] h2')?.textContent).toBe('Editar dado');
+    expect(host.querySelector('[role="dialog"] .dice-storage-notice')).toBeTruthy();
+    const model=[...host.querySelectorAll<HTMLButtonElement>('.appearance-option')].find(button=>button.querySelector('span')?.textContent==='2D')!;
+    await act(async()=>{model.click();});
+    expect(model.getAttribute('aria-pressed')).toBe('true');
+    await click(host,'Salvar dado');
+    expect(document.activeElement).toBe(d20);
+    expect(d20.querySelector('.die-2d')).toBeTruthy();
+    await click(host,'Concluir');
+    await tap();
+    const close=host.querySelector('.result-close');
+    expect(document.activeElement).toBe(close);
+    await key('Tab');
+    expect(document.activeElement).toBe(close);
+    await key('Escape');
+    expect(host.querySelector('.result-dialog')).toBeNull();
+    expect(document.activeElement).toBe(d20);
+    await tap();
+    await click(host,'Fechar');
+    expect(document.activeElement).toBe(d20);
+    await tap();
+    const back=new Event('caroba:back',{cancelable:true});
+    await act(async()=>{window.dispatchEvent(back);});
+    expect(back.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(d20);
+    await clickNav(host,'Histórico');
+    expect(host.querySelectorAll('.history-row')).toHaveLength(3);
+  });
+  it('oferece o editor depois de criar um dado',async()=>{
+    const host=await boot();
+    await act(async()=>{host.querySelector<HTMLButtonElement>('[aria-label="Abrir menu"]')!.click();});
+    await click(host,'Adicionar dado');
+    const sides=host.querySelector('input[type="number"]') as HTMLInputElement;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(sides,'33');
+      sides.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await click(host,'Adicionar dado');
+    expect(document.activeElement?.textContent).toBe('Personalizar');
+    await click(host,'Personalizar');
+    expect(host.querySelector('.option-subtitle')?.textContent).toBe('d33');
   });
 });
 

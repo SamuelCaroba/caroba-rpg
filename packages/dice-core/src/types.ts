@@ -19,12 +19,17 @@ export interface RollResult {
   expression: string; sides: number; quantity: number; modifier: number; rolls: number[]; total: number;
   parts?: Omit<RollResult,'parts'>[];
 }
-export interface HistoryEntry extends RollResult { id: string; createdAt: number; label?: string }
+export type RollScope = "local" | "table" | "gm";
+export interface HistoryEntry extends RollResult { id: string; createdAt: number; label?: string; scope?: RollScope }
 export interface DiceSettings { historyLimit: number; haptics: boolean }
 export interface DiceState {
   schemaVersion: 1; definitions: DieDefinition[]; presets: DicePreset[];
   activePresetId: string; favorites: FavoriteRoll[]; history: HistoryEntry[]; settings: DiceSettings;
 }
-export interface DiceRepository { load(): Promise<DiceState | null>; save(state: DiceState): Promise<void> }
+export interface DiceRepository {
+  load(): Promise<DiceState | null>;
+  // Read, apply the synchronous update, and commit in one transaction.
+  update(apply: (current: DiceState | null) => DiceState): Promise<DiceState>;
+}
 export interface RandomSource { uint32(): number }
 export interface DiceInput { sides: number; quantity: number; modifier: number }
