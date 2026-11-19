@@ -50,7 +50,12 @@ it('fluxo real: GM, jogador, presets, cenas privadas, imagens, reconexão e ence
   const presets=await json<{presets:Array<{name:string;available:boolean}>}>(await call('/api/map-presets'));
   expect(presets.presets).toHaveLength(15);expect(presets.presets.filter(preset=>preset.available)).toHaveLength(14);expect(presets.presets.filter(preset=>!preset.available).map(preset=>preset.name)).toEqual(['07_vulcanico.png']);
   for(const [preset] of MAP_PRESETS.slice(0,3)){
-    expect((await call(presetUrl(preset))).status).toBe(200);
+    const map=await call(presetUrl(preset),{headers:{Origin:'http://localhost'}});
+    expect(map.status).toBe(200);
+    expect(map.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost');
+    expect(map.headers.get('Content-Type')).toBe('image/png');
+    const imageBytes=Buffer.from(await map.arrayBuffer());
+    expect(imageBytes.subarray(1,4).toString('ascii')).toBe('PNG');
     gm.send({type:'setMap',image:presetUrl(preset),imageX:0,imageY:0,imageScale:1,fitToScene:true});
     const replaced=await gm.snapshot(data=>data.map.image===presetUrl(preset)&&data.scene.id===originalScene);
     expect(replaced.scenes).toHaveLength(1);

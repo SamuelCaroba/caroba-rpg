@@ -30,6 +30,15 @@ export function serverUrl(path:string):string {
   return new URL(path,serverOrigin()).toString();
 }
 export function serverFetch(path:string,options?:RequestInit):Promise<Response> {return fetch(serverUrl(path),options);}
+const isPresetMap=(path:string):boolean=>path.startsWith('/presets/maps/');
+
+export async function fetchMapImage(path:string,headers:Headers):Promise<Blob> {
+  // Presets are public. Without custom headers the Android request needs no CORS preflight.
+  const response=await serverFetch(path,isPresetMap(path)?undefined:{headers});
+  if(!response.ok)throw Error('Imagem indisponível');
+  return response.blob();
+}
+
 export function assetUrl(path:string):string {
-  return nativeApp&&/^\/(api|uploads)\//.test(path)?serverUrl(path):path;
+  return nativeApp&&(/^\/(api|uploads)\//.test(path)||isPresetMap(path))?serverUrl(path):path;
 }

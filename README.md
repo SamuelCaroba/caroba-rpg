@@ -8,6 +8,8 @@ Mesa tática local para RPG presencial. O mestre roda o servidor no PC; os jogad
 
 [**Baixar Caroba-RPG.apk**](https://github.com/SamuelCaroba/caroba-rpg/releases/latest/download/Caroba-RPG.apk)
 
+O Android carrega os mapas da mesa pelo servidor do PC ao abrir a cena. Dados, Arsenal e fichas pessoais continuam disponíveis offline.
+
 Entre no GitHub com uma conta que tenha acesso ao repositório para baixar. O link aponta para o último APK gerado com sucesso. A compilação roda nas alterações do app na `main` e também pode ser iniciada em [Actions › APK Android](https://github.com/SamuelCaroba/caroba-rpg/actions/workflows/android-apk.yml).
 
 Essa versão usa assinatura de depuração. O Android pode exigir uma reinstalação se a assinatura do APK instalado for diferente. Nesse caso, exporte os dados locais que quiser guardar antes de desinstalar.
