@@ -11,7 +11,7 @@ import { forgetPlayerToken, playerToken, rememberPlayer, savedPlayerName, savedR
 import { localSessionSocket, sessionState } from './session';
 import { watchSessionResume } from './sessionResume';
 import { BACK_EVENT, useBackAction } from './useBackAction';
-import { nativeApp, normalizeLanAddress, savedLanAddress, saveLanAddress, serverFetch, serverOrigin } from './serverAddress';
+import { fetchMapImage, nativeApp, normalizeLanAddress, savedLanAddress, saveLanAddress, serverFetch, serverOrigin } from './serverAddress';
 import { App as NativeApp } from '@capacitor/app';
 import './style.css';
 import './polish.css';
@@ -106,7 +106,12 @@ function App(){
   function showDiceArea(){if(area==='grid'||area==='gm'||area==='sheet'||area==='reference')lastTableArea.current=area;setDiceLoaded(true);setArea('dice');}
   function navigateDice(screen:DiceScreen){setModuleMenuOpen(false);diceScreenRef.current=screen;setDiceScreen(screen);showDiceArea();diceFrame.current?.contentWindow?.postMessage({source:'caroba-rpg',type:'navigate',screen},location.origin);}
   function referenceRequest(path:string,options:RequestInit={}):Promise<Response>{const headers=new Headers(options.headers);if(masterKey)headers.set('Authorization',`Bearer ${masterKey}`);else{const activeCode=snap?.room.code||code,token=playerToken(activeCode);if(activeCode&&token){headers.set('X-Caroba-Room',activeCode);headers.set('X-Caroba-Session',token);}}return serverFetch(path,{...options,headers});}
-  const loadMapImage=useCallback(async(source:string)=>{const activeCode=snap?.room.code??code,sessionToken=playerToken(activeCode),headers=new Headers();if(masterKey)headers.set('Authorization',`Bearer ${masterKey}`);else{headers.set('X-Caroba-Room',activeCode);headers.set('X-Caroba-Session',sessionToken??'');}const response=await (nativeApp&&source.startsWith('/presets/maps/')?fetch(source):serverFetch(source,{headers}));if(!response.ok)throw Error('Imagem indisponível');return response.blob();},[masterKey,snap?.room.code,code]);
+  const loadMapImage=useCallback((source:string)=>{
+    const activeCode=snap?.room.code??code,sessionToken=playerToken(activeCode),headers=new Headers();
+    if(masterKey)headers.set('Authorization',`Bearer ${masterKey}`);
+    else{headers.set('X-Caroba-Room',activeCode);headers.set('X-Caroba-Session',sessionToken??'');}
+    return fetchMapImage(source,headers);
+  },[masterKey,snap?.room.code,code]);
   function deliverSheetRoll(){if(!diceReady.current||!pendingSheetRoll.current||!diceFrame.current?.contentWindow)return;diceFrame.current.contentWindow.postMessage({source:'caroba-rpg',type:'sheetRoll',...pendingSheetRoll.current},location.origin);pendingSheetRoll.current=null;}
   function deliverGridRolls(){if(!diceReady.current||!diceFrame.current?.contentWindow)return;for(const sides of pendingGridRolls.current.splice(0))diceFrame.current.contentWindow.postMessage({source:'caroba-rpg',type:'gridQuickRoll',expression:`1d${sides}`},location.origin);}
   function updateDiceContext(){diceFrame.current?.contentWindow?.postMessage({source:'caroba-rpg',type:'session',connected:connected&&!!snap,roomCode:snap?.room.code??null},location.origin);deliverSheetRoll();}
