@@ -14,11 +14,11 @@ npm run build
 npm start
 ```
 
-No Windows, dê dois cliques em **Iniciar-Caroba.cmd** (ou no atalho **Caroba RPG** da Área de Trabalho). Ele inicia o servidor em segundo plano e abre **http://localhost:4174/**; abrir novamente reutiliza a instância existente. **Encerrar-Caroba.cmd** encerra somente o servidor deste projeto. Os dados continuam em `data/caroba.sqlite`.
+No Windows, abra **Criar-Atalho-Caroba.cmd** uma vez. Depois, use **Abrir Caroba RPG** na Área de Trabalho. O atalho inicia ou reutiliza o servidor deste projeto e abre [o painel do mestre](http://localhost:4174/mestre). **Encerrar-Caroba.cmd** encerra o servidor. Os dados ficam em `data/caroba.sqlite`.
 
 No Caroba, abra **RPG → Grid → Buscar servidores**. O Android encontra os PCs Caroba na mesma rede Wi-Fi; no navegador, o servidor atual busca os outros PCs. Toque em **Conectar**, informe o código da sala e seu nome. O endereço manual e o link/QR da sala continuam disponíveis.
 
-Para ser mestre, abra **RPG → GM** e autorize o dispositivo uma vez com o código temporário mostrado na inicialização do servidor ou na área GM de outro dispositivo já autorizado. A permissão depende da credencial, nunca de localhost, PC ou Android. Depois: **Campanha → Iniciar sessão → Código → Jogadores → Encerrar sessão**. Encontrar um servidor ou saber o código da sala não concede poderes GM.
+No primeiro acesso ao painel do mestre, autorize o navegador com o código temporário mostrado no iniciador ou no painel GM de um dispositivo já autorizado. Use **Criar sala** ou **Continuar sala**. Os jogadores escaneiam o QR, informam o nome e entram pelo navegador. Durante a sessão, use **RPG → Convidar jogadores** para reabrir o convite.
 
 O painel da sala gera o endereço de rede automaticamente. Se houver mais de uma rede no PC, escolha a rede Wi-Fi no painel antes de mostrar o QR. Para diagnóstico: no Windows, `ipconfig`; no Linux, `hostname -I`; no macOS, `ipconfig getifaddr en0`. O link do jogador é `http://IP-DO-PC:4174/sala/CODIGO`. No primeiro acesso pela rede, permita o Node.js no Firewall do Windows para **redes privadas**. Redes com isolamento de clientes impedem que os celulares acessem o PC.
 

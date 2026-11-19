@@ -6,6 +6,7 @@ import { ModeControl } from './ModeControl';
 import { DisplayApp } from './DisplayApp';
 import { ScenePanel } from './ScenePanel';
 import { LanServerPicker } from './LanServerPicker';
+import { RoomInvite, RoomInviteDialog, type InviteAddress } from './RoomInvite';
 import { localSessionSocket, sessionState } from './session';
 import { watchSessionResume } from './sessionResume';
 import { BACK_EVENT, useBackAction } from './useBackAction';
@@ -21,27 +22,38 @@ const ReferenceApp=React.lazy(()=>import('./ReferenceApp').then(module=>({defaul
 type Area='sheet'|'reference'|'grid'|'gm'|'dice';
 type DiceScreen='dice'|'history'|'favorites';
 if(nativeApp)document.documentElement.classList.add('capacitor-native');
+const invitedRoom=!nativeApp?location.pathname.match(/^\/sala\/(\d{4})\/?$/)?.[1]:undefined;
 const roomCode=location.pathname.match(/^\/sala\/([A-Z0-9-]+)/i)?.[1]?.toUpperCase() || (location.pathname.startsWith('/mestre')?new URLSearchParams(location.search).get('room'):null) || (nativeApp?localStorage.getItem('caroba-last-room'):null);
 const gmOrigin=()=>nativeApp?savedLanAddress():location.origin;
 const gmStorageKey=()=>`caroba-gm-key:${gmOrigin()}`;
+const gmResumeKey=()=>`caroba-gm-room:${gmOrigin()}`;
 function savedGmCredential(){return localStorage.getItem(gmStorageKey())||(!nativeApp?localStorage.getItem('caroba-master-key'):'')||'';}
 function rememberGmCredential(key:string){localStorage.setItem(gmStorageKey(),key);localStorage.setItem('caroba-master-key',key);}
 function forgetGmCredential(){localStorage.removeItem(gmStorageKey());localStorage.removeItem('caroba-master-key');}
 localStorage.setItem('caroba-master-key',savedGmCredential());
 async function api<T>(path:string,opts:RequestInit={}):Promise<T>{
-  const masterKey=localStorage.getItem('caroba-master-key');
+  const masterKey=invitedRoom?null:localStorage.getItem('caroba-master-key');
   const response=await serverFetch(path,{...opts,headers:{...(opts.body?{'Content-Type':'application/json'}:{}),...(masterKey?{Authorization:`Bearer ${masterKey}`}:{})}});
   const data=await response.json();if(!response.ok)throw Error(data.error||'Erro de rede');return data as T;
 }
 function App(){
   const [area,setArea]=useState<Area>(nativeApp?'dice':location.pathname.startsWith('/mestre')?'gm':roomCode?'grid':'dice');
-  const [masterKey,setMasterKey]=useState(savedGmCredential());
+  const [masterKey,setMasterKey]=useState(()=>invitedRoom?'':savedGmCredential());
   const [gmVerified,setGmVerified]=useState(false);
   const [gmReady,setGmReady]=useState(false);
   const [gmPairCode,setGmPairCode]=useState(''),[gmPairInput,setGmPairInput]=useState(''),[gmPairBusy,setGmPairBusy]=useState(false),[gmMessage,setGmMessage]=useState(''),[gmServerOpen,setGmServerOpen]=useState(false);
   const [campaigns,setCampaigns]=useState<Campaign[]>([]),[rooms,setRooms]=useState<Room[]>([]),[code,setCode]=useState(roomCode||''),[name,setName]=useState(localStorage.getItem(`caroba-name-${roomCode}`)||'');
+  const [catalogLoaded,setCatalogLoaded]=useState(false);
+  const [lastGmRoom,setLastGmRoom]=useState(()=>localStorage.getItem(gmResumeKey()));
+  const [joining,setJoining]=useState(()=>!!invitedRoom&&!!localStorage.getItem(`caroba-session-${invitedRoom}`));
   const [lanInput,setLanInput]=useState(savedLanAddress()),[lanReady,setLanReady]=useState(!!savedLanAddress()),[lanBusy,setLanBusy]=useState(false),[lanMessage,setLanMessage]=useState('');
-  const [snap,setSnap]=useState<Snapshot|null>(null),[error,setError]=useState(''),[connected,setConnected]=useState(false),[qr,setQr]=useState<{url:string;qr:string}|null>(null),[ips,setIps]=useState<string[]>([]),[ip,setIp]=useState('');
+  const [snap,setSnap]=useState<Snapshot|null>(null),[error,setError]=useState(''),[connected,setConnected]=useState(false);
+  const [qr,setQr]=useState<{key:string;invite:{url:string;qr:string}}|null>(null);
+  const [qrProblem,setQrProblem]=useState('');
+  const [addresses,setAddresses]=useState<InviteAddress[]>([]),[ip,setIp]=useState('');
+  const [networkProblem,setNetworkProblem]=useState('');
+  const [networkRevision,refreshNetwork]=useState(0);
+  const [inviteOpen,setInviteOpen]=useState(false);
   const [connectedPlayers,setConnectedPlayers]=useState<Snapshot['players']>([]),[showRoomPanel,setShowRoomPanel]=useState(false),[openingRoom,setOpeningRoom]=useState(false),[confirmEnd,setConfirmEnd]=useState(false);
   const [tool,setTool]=useState<Tool>('pan'),[color,setColor]=useState('#497b67'),[fog,setFog]=useState<'visible'|'partial'|'hidden'>('hidden'),[selected,setSelected]=useState<string|null>(null),[selectedIds,setSelectedIds]=useState<string[]>([]),[log,setLog]=useState<string[]>([]),[ping,setPing]=useState<{x:number;y:number;at:number}|null>(null);
   const [areaEffect,setAreaEffect]=useState<AreaEffect>('fire'),[areaShape,setAreaShape]=useState<GridShape['shape']>('circle'),[eraseLayer,setEraseLayer]=useState<'terrain'|'fog'>('terrain');
@@ -65,8 +77,9 @@ function App(){
   const ownForms=selectedToken&&(isMaster||selectedToken.ownerId===snap?.me.playerId)?selectedToken.forms??[]:[];
   const gridVisible=area==='grid';
   useEffect(()=>{localStorage.setItem('caroba-grid-lines',showGridLines?'on':'off');},[showGridLines]);
-  useBackAction(moduleMenuOpen||gridVisible&&(scenesOpen||quickTokenOpen||tokenEditOpen||visualsOpen||conditionsOpen||formPickerOpen||showRoomPanel||gmPanelOpen||gridToolMenuOpen),()=>{
-    if(moduleMenuOpen)setModuleMenuOpen(false);
+  useBackAction(inviteOpen||moduleMenuOpen||gridVisible&&(scenesOpen||quickTokenOpen||tokenEditOpen||visualsOpen||conditionsOpen||formPickerOpen||showRoomPanel||gmPanelOpen||gridToolMenuOpen),()=>{
+    if(inviteOpen)setInviteOpen(false);
+    else if(moduleMenuOpen)setModuleMenuOpen(false);
     else if(scenesOpen)setScenesOpen(false);
     else if(quickTokenOpen)setQuickTokenOpen(false);
     else if(tokenEditOpen)setTokenEditOpen(false);
@@ -123,9 +136,10 @@ function App(){
     const selection=displayMode==='reference'?{mode:'reference' as const,referenceFileId:displayFileId,page:displayPage.trim()?Number(displayPage):null,showLastRoll:displayLastRoll}:{mode:displayMode,showLastRoll:displayLastRoll};
     setDisplaySaving(true);try{await api(`/api/rooms/${snap.room.code}/display`,{method:'PUT',body:JSON.stringify(selection)});return true;}catch(cause){setError(String(cause));return false;}finally{setDisplaySaving(false);}
   }
-  async function loadMaster(){try{const data=await api<{campaigns:Campaign[];rooms:Room[]}>('/api/campaigns');setCampaigns(data.campaigns);setRooms(data.rooms);setGmMessage('');}catch(e){setGmMessage(nativeApp?'Servidor do PC indisponível.':String(e));}}
+  async function loadMaster(){try{const data=await api<{campaigns:Campaign[];rooms:Room[]}>('/api/campaigns');setCampaigns(data.campaigns);setRooms(data.rooms);setCatalogLoaded(true);setGmMessage('');}catch(e){setGmMessage(nativeApp?'Servidor do PC indisponível.':String(e));}}
   async function ensureSheetCampaign():Promise<string>{if(snap)return snap.room.campaignId;if(campaigns[0])return campaigns[0].id;const campaign=await api<Campaign>('/api/campaigns',{method:'POST',body:JSON.stringify({name:'Minha campanha'})});await loadMaster();return campaign.id;}
   useEffect(()=>{let active=true;void (async()=>{
+    if(invitedRoom){setGmReady(true);return;}
     let candidate=savedGmCredential();
     if(candidate)try{
       const response=await serverFetch('/api/campaigns',{headers:{Authorization:`Bearer ${candidate}`}});
@@ -133,12 +147,27 @@ function App(){
       else if(response.status===401||response.status===403){forgetGmCredential();if(active){setMasterKey('');setGmVerified(false);}}
     }catch{}
     if(active)setGmReady(true);
-    if(!nativeApp)serverFetch('/api/info').then(response=>response.json()).then((data:{ips:string[]})=>{if(active){setIps(data.ips);setIp(data.ips[0]||'localhost');}}).catch(()=>{});
   })();return()=>{active=false;};},[]);
   useEffect(()=>{if(isMaster&&gmReady)void loadMaster();},[isMaster,gmReady]);
   useEffect(()=>{if(!isMaster||!gmReady)return;void api<{code:string}>('/api/gm-pair').then(data=>setGmPairCode(data.code)).catch(()=>{});},[isMaster,gmReady]);
   function refreshGmPair(){void api<{code:string}>('/api/gm-pair?renew=1').then(data=>setGmPairCode(data.code)).catch(cause=>setGmMessage(String(cause)));}
-  useEffect(()=>{if(!nativeApp||!lanReady)return;void api<{ips:string[]}>('/api/info').then(data=>{setIps(data.ips);setIp(data.ips[0]||'');}).catch(()=>{});},[lanReady]);
+  useEffect(()=>{
+    if(!isMaster||!snap||(nativeApp&&!lanReady))return;
+    let current=true;
+    setNetworkProblem('');
+    void api<{ips:string[];interfaces?:InviteAddress[]}>('/api/info').then(data=>{
+      if(!current)return;
+      const usable=[...new Set(data.ips.filter(address=>!address.startsWith('127.')&&!address.startsWith('169.254.')&&address!=='0.0.0.0'))];
+      setAddresses(usable.map(ip=>({ip,name:data.interfaces?.find(address=>address.ip===ip)?.name??''})));
+      setIp(previous=>usable.includes(previous)?previous:usable[0]??'');
+      if(!usable.length)setNetworkProblem('Conecte o PC ao mesmo Wi-Fi dos jogadores e atualize a rede.');
+    }).catch(()=>{
+      if(!current)return;
+      setAddresses([]);setIp('');
+      setNetworkProblem('Não foi possível consultar os endereços do PC. Atualize a rede para tentar novamente.');
+    });
+    return()=>{current=false;};
+  },[isMaster,snap?.room.code,lanReady,networkRevision]);
   useEffect(()=>{
     if(!isMaster||!snap||area!=='gm')return;
     void Promise.all([
@@ -150,14 +179,40 @@ function App(){
     }).catch(cause=>setError(String(cause)));
   },[isMaster,snap?.room.code,area,referenceVersion]);
   useEffect(()=>{setDisplayAccess(null);},[snap?.room.code]);
-  useEffect(()=>{if(!isMaster||!snap||!ip)return;setQr(null);api<{url:string;qr:string}>(`/api/qr?code=${encodeURIComponent(snap.room.code)}&ip=${encodeURIComponent(ip)}`).then(setQr).catch(()=>{});},[isMaster,snap?.room.code,ip]);
+  const qrKey=snap&&ip?`${snap.room.code}:${ip}:${networkRevision}`:'';
+  useEffect(()=>{
+    setQrProblem('');
+    if(!isMaster||!snap||!qrKey)return;
+    let current=true;
+    void api<{url:string;qr:string}>(`/api/qr?code=${encodeURIComponent(snap.room.code)}&ip=${encodeURIComponent(ip)}`)
+      .then(invite=>{if(current)setQr({key:qrKey,invite});})
+      .catch(cause=>{if(current)setQrProblem(cause instanceof Error?cause.message:'Não foi possível gerar o convite.');});
+    return()=>{current=false;};
+  },[isMaster,qrKey]);
   function connect(nextCode:string,token?:string){
     resumeCheck.current?.suspend();
     desiredCode.current=nextCode;ws.current?.close();clearTimeout(reconnect.current);if(snap&&snap.room.code!==nextCode){setSnap(null);setQuickName('');setQuickOwner('');}setCode(nextCode);setConnected(false);setConnectedPlayers([]);
     const socket=localSessionSocket(serverOrigin());ws.current=socket;
     socket.onopen=()=>socket.send(JSON.stringify({type:'auth',code:nextCode,...(isMaster?{masterKey}:{sessionToken:token||localStorage.getItem(`caroba-session-${nextCode}`)})}));
-    socket.onmessage=e=>{if(ws.current!==socket)return;const msg=JSON.parse(e.data) as ServerEvent;if(msg.type==='snapshot'){resumeCheck.current?.receivedSnapshot();reconnectAttempts.current=0;setSnap(msg.data);setSheetLoaded(true);setSelected(current=>current&&msg.data.tokens.some(token=>token.id===current)?current:msg.data.me.role==='player'?msg.data.tokens.find(token=>token.ownerId===msg.data.me.playerId)?.id||null:null);setConnected(true);setError('');}
-      else if(msg.type==='error'){setError(msg.message);if(msg.code==='CONFLICT')send({type:'snapshot'});}
+    socket.onmessage=e=>{if(ws.current!==socket)return;const msg=JSON.parse(e.data) as ServerEvent;if(msg.type==='snapshot'){resumeCheck.current?.receivedSnapshot();reconnectAttempts.current=0;setSnap(msg.data);setSheetLoaded(true);setSelected(current=>current&&msg.data.tokens.some(token=>token.id===current)?current:msg.data.me.role==='player'?msg.data.tokens.find(token=>token.ownerId===msg.data.me.playerId)?.id||null:null);setConnected(true);setJoining(false);setError('');
+        if(msg.data.me.role==='master'){
+          localStorage.setItem(gmResumeKey(),msg.data.room.id);
+          setLastGmRoom(msg.data.room.id);
+        }
+      }
+      else if(msg.type==='error'){
+        setError(msg.message);setJoining(false);
+        if(msg.message==='Sessão inválida'&&!isMaster){
+          localStorage.removeItem(`caroba-session-${nextCode}`);
+          desiredCode.current=null;
+          socket.close();
+        }else if(msg.message==='Sala inexistente'){
+          desiredCode.current=null;
+          setSnap(null);setConnected(false);
+          socket.close();
+          if(isMaster){history.replaceState(null,'','/mestre');void loadMaster();}
+        }else if(msg.code==='CONFLICT')send({type:'snapshot'});
+      }
       else if(msg.type==='rollShared'){
         setLog(v=>[`${msg.roll.by} rolou ${msg.roll.result.expression} → ${msg.roll.result.total}`,...v].slice(0,8));
         diceFrame.current?.contentWindow?.postMessage({source:'caroba-rpg',type:'rollResult',requestId:msg.requestId,roll:msg.roll},location.origin);
@@ -166,23 +221,41 @@ function App(){
       else if(msg.type==='presence')setConnectedPlayers(msg.players);
       else if(msg.type==='gridModeChanged')setLog(v=>[msg.mode==='combat'?'Modo de combate ativado':'Modo livre ativado',...v].slice(0,8));
       else if(msg.type==='referenceChanged')setReferenceVersion(value=>value+1);
-      else if(msg.type==='roomClosed'){desiredCode.current=null;if(nativeApp)localStorage.removeItem('caroba-last-room');setSnap(null);setCode('');setConnected(false);setConnectedPlayers([]);setArea(isMaster?'gm':'grid');history.replaceState(null,'','/');setError('A sessão foi encerrada pelo mestre.');}
+      else if(msg.type==='roomClosed'){desiredCode.current=null;if(nativeApp)localStorage.removeItem('caroba-last-room');setSnap(null);setCode('');setConnected(false);setConnectedPlayers([]);setInviteOpen(false);setArea(isMaster?'gm':'grid');history.replaceState(null,'',isMaster?'/mestre':'/');setError('A sessão foi encerrada pelo mestre.');}
     };
     socket.onclose=()=>{if(ws.current!==socket)return;setConnected(false);if(desiredCode.current===nextCode&&document.visibilityState!=='hidden'){const delay=Math.min(30_000,1000*2**Math.min(reconnectAttempts.current++,5));reconnect.current=window.setTimeout(()=>{if(document.visibilityState!=='hidden')connect(nextCode,token);},delay);}};
-    socket.onerror=()=>{if(nativeApp&&isMaster)setGmMessage('Servidor do PC indisponível.');else setError('Falha de conexão');};
+    socket.onerror=()=>{setJoining(false);if(nativeApp&&isMaster)setGmMessage('Servidor do PC indisponível.');else setError('Falha de conexão');};
   }
   connectRef.current=connect;
   useEffect(()=>{const check=watchSessionResume({socket:()=>desiredCode.current?ws.current:null,reconnect:()=>{if(desiredCode.current)connectRef.current(desiredCode.current);}});resumeCheck.current=check;return()=>{check.dispose();resumeCheck.current=null;};},[]);
   useEffect(()=>{if(!roomCode||!gmReady||nativeApp&&!lanReady)return;if(isMaster)connect(roomCode);else {const token=localStorage.getItem(`caroba-session-${roomCode}`);if(token)connect(roomCode,token);}return()=>{desiredCode.current=null;clearTimeout(reconnect.current);ws.current?.close();};},[isMaster,gmReady,lanReady]);
-  async function join(){try{const cleanCode=code.trim().toUpperCase();const result=await api<{sessionToken:string;room:Room}>('/api/join',{method:'POST',body:JSON.stringify({code:cleanCode,name:name.trim(),priorToken:localStorage.getItem(`caroba-session-${cleanCode}`)})});localStorage.setItem(`caroba-session-${result.room.code}`,result.sessionToken);localStorage.setItem(`caroba-name-${result.room.code}`,name.trim());if(nativeApp)localStorage.setItem('caroba-last-room',result.room.code);history.replaceState(null,'',`/sala/${result.room.code}`);connect(result.room.code,result.sessionToken);setArea('grid');}catch(e){setError(String(e));}}
-  async function configureLan(nextInput=lanInput){if(!nativeApp){if(nextInput&&nextInput!==location.origin)location.assign(nextInput+'/');return;}const previous=savedLanAddress();setLanBusy(true);setLanMessage('');try{const origin=normalizeLanAddress(nextInput);const response=await fetch(origin+'/api/info',{signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error('Servidor indisponível.');const info=await response.json() as {app?:string};if(info.app!=='caroba-rpg')throw Error('Este endereço não é um servidor Caroba.');saveLanAddress(origin);if(previous!==origin){desiredCode.current=null;ws.current?.close();setSnap(null);setConnected(false);setCode('');setCampaigns([]);setRooms([]);localStorage.removeItem('caroba-last-room');}const saved=localStorage.getItem(gmStorageKey())||'';localStorage.setItem('caroba-master-key',saved);setMasterKey(saved);setGmVerified(false);if(saved){const check=await serverFetch('/api/campaigns',{headers:{Authorization:'Bearer '+saved},signal:AbortSignal.timeout(3000)});if(check.ok)setGmVerified(true);else if(check.status===401||check.status===403){forgetGmCredential();setMasterKey('');}}setLanInput(origin);setLanReady(true);setGmMessage('');setLanMessage('Servidor encontrado.');}catch(cause){if(previous)saveLanAddress(previous);else localStorage.removeItem('caroba-lan-server');setLanReady(false);const message=cause instanceof Error&&cause.message==='Este endereço não é um servidor Caroba.'?cause.message:'Servidor do PC indisponível.';setLanMessage(message);setGmMessage(message);}finally{setLanBusy(false);}}
+  async function join(){
+    if(joining||!name.trim())return;
+    setJoining(true);
+    setError('');
+    try{
+      const cleanCode=(invitedRoom??code).trim().toUpperCase();
+      const result=await api<{sessionToken:string;room:Room}>('/api/join',{method:'POST',body:JSON.stringify({
+        code:cleanCode,name:name.trim(),priorToken:localStorage.getItem(`caroba-session-${cleanCode}`)
+      })});
+      localStorage.setItem(`caroba-session-${result.room.code}`,result.sessionToken);
+      localStorage.setItem(`caroba-name-${result.room.code}`,name.trim());
+      if(nativeApp)localStorage.setItem('caroba-last-room',result.room.code);
+      history.replaceState(null,'',`/sala/${result.room.code}`);
+      connect(result.room.code,result.sessionToken);
+      setArea('grid');
+    }catch(error){
+      setError(error instanceof Error?error.message:String(error));setJoining(false);
+    }
+  }
+  async function configureLan(nextInput=lanInput){if(!nativeApp){if(nextInput&&nextInput!==location.origin)location.assign(nextInput+'/');return;}const previous=savedLanAddress();setLanBusy(true);setLanMessage('');try{const origin=normalizeLanAddress(nextInput);const response=await fetch(origin+'/api/info',{signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error('Servidor indisponível.');const info=await response.json() as {app?:string};if(info.app!=='caroba-rpg')throw Error('Este endereço não é um servidor Caroba.');saveLanAddress(origin);if(previous!==origin){desiredCode.current=null;ws.current?.close();setSnap(null);setConnected(false);setCode('');setCampaigns([]);setRooms([]);setCatalogLoaded(false);localStorage.removeItem('caroba-last-room');}const saved=localStorage.getItem(gmStorageKey())||'';localStorage.setItem('caroba-master-key',saved);setMasterKey(saved);setGmVerified(false);if(saved){const check=await serverFetch('/api/campaigns',{headers:{Authorization:'Bearer '+saved},signal:AbortSignal.timeout(3000)});if(check.ok)setGmVerified(true);else if(check.status===401||check.status===403){forgetGmCredential();setMasterKey('');}}setLanInput(origin);setLanReady(true);setGmMessage('');setLanMessage('Servidor encontrado.');}catch(cause){if(previous)saveLanAddress(previous);else localStorage.removeItem('caroba-lan-server');setLanReady(false);const message=cause instanceof Error&&cause.message==='Este endereço não é um servidor Caroba.'?cause.message:'Servidor do PC indisponível.';setLanMessage(message);setGmMessage(message);}finally{setLanBusy(false);}}
   async function pairGm(){if(nativeApp&&!lanReady||!gmPairInput.trim())return;setGmPairBusy(true);setGmMessage('');try{const response=await serverFetch('/api/gm-pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:gmPairInput})});const data=await response.json() as {masterKey?:string;error?:string};if(!response.ok||!data.masterKey)throw Error(data.error||'Código inválido.');const check=await serverFetch('/api/campaigns',{headers:{Authorization:`Bearer ${data.masterKey}`}});if(!check.ok)throw Error('Autorização GM inválida.');rememberGmCredential(data.masterKey);setMasterKey(data.masterKey);setGmVerified(true);setGmPairInput('');}catch(cause){setGmMessage(cause instanceof TypeError?'Servidor do PC indisponível.':cause instanceof Error?cause.message:'Não foi possível conectar.');}finally{setGmPairBusy(false);}}
   function enterGridRoom(){if(!/^\d{4}$/.test(code))return;if(isMaster){history.replaceState(null,'',`/mestre?room=${code}`);connect(code);setArea('grid');}else void join();}
   async function createCampaign(){const n=prompt('Nome da campanha');if(!n?.trim())return;try{await api('/api/campaigns',{method:'POST',body:JSON.stringify({name:n.trim()})});await loadMaster();}catch(e){setGmMessage(nativeApp&&e instanceof TypeError?'Servidor do PC indisponível.':String(e));}}
-  async function createRoom(campaignId?:string){if(openingRoom)return;setOpeningRoom(true);try{let selected=campaignId;if(!selected){selected=campaigns[0]?.id||(await api<{campaigns:Campaign[]}>('/api/campaigns')).campaigns[0]?.id;if(!selected){const campaign=await api<Campaign>('/api/campaigns',{method:'POST',body:JSON.stringify({name:'Minha campanha'})});selected=campaign.id;}}const room=await api<Room>('/api/rooms',{method:'POST',body:JSON.stringify({campaignId:selected,name:'Mesa local'})});await loadMaster();history.replaceState(null,'',`/mestre?room=${room.code}`);connect(room.code);setArea('gm');setTool('pan');setShowRoomPanel(false);setConfirmEnd(false);}catch(e){setGmMessage(nativeApp&&e instanceof TypeError?'Servidor do PC indisponível.':String(e));}finally{setOpeningRoom(false);}}
+  async function createRoom(campaignId?:string){if(openingRoom)return;setOpeningRoom(true);try{let selected=campaignId;if(!selected){selected=campaigns[0]?.id||(await api<{campaigns:Campaign[]}>('/api/campaigns')).campaigns[0]?.id;if(!selected){const campaign=await api<Campaign>('/api/campaigns',{method:'POST',body:JSON.stringify({name:'Minha campanha'})});selected=campaign.id;}}const room=await api<Room>('/api/rooms',{method:'POST',body:JSON.stringify({campaignId:selected,name:'Mesa local'})});openRoom(room);void loadMaster();}catch(e){setGmMessage(nativeApp&&e instanceof TypeError?'Servidor do PC indisponível.':String(e));}finally{setOpeningRoom(false);}}
   function openRoom(r:Room){history.replaceState(null,'',`/mestre?room=${r.code}`);connect(r.code);setArea('gm');setTool('pan');setShowRoomPanel(false);setConfirmEnd(false);}
   async function removeEndedRoom(campaignId:string,roomId?:string){const item=roomId?rooms.find(room=>room.id===roomId):null;const label=item?`a sala encerrada ${item.code.slice(0,4)}`:'todas as salas encerradas desta campanha';if(!confirm(`Excluir ${label}? Esta ação não pode ser desfeita.`))return;try{await api(`/api/campaigns/${campaignId}/ended-rooms${roomId?`/${roomId}`:''}`,{method:'DELETE'});await loadMaster();}catch(cause){setError(String(cause));}}
-  async function endRoom(alreadyConfirmed=false){if(!snap||(!alreadyConfirmed&&!confirm(`Encerrar a sala ${snap.room.code}? Os jogadores serão desconectados.`)))return;try{await api(`/api/rooms/${snap.room.code}/end`,{method:'POST'});desiredCode.current=null;ws.current?.close();setSnap(null);setConnected(false);setConnectedPlayers([]);setShowRoomPanel(false);setArea('gm');history.replaceState(null,'','/');await loadMaster();}catch(e){setGmMessage(nativeApp&&e instanceof TypeError?'Servidor do PC indisponível.':String(e));}finally{setConfirmEnd(false);}}
+  async function endRoom(alreadyConfirmed=false){if(!snap||(!alreadyConfirmed&&!confirm(`Encerrar a sala ${snap.room.code}? Os jogadores serão desconectados.`)))return;try{await api(`/api/rooms/${snap.room.code}/end`,{method:'POST'});desiredCode.current=null;ws.current?.close();setSnap(null);setConnected(false);setConnectedPlayers([]);setShowRoomPanel(false);setInviteOpen(false);setArea('gm');history.replaceState(null,'','/mestre');await loadMaster();}catch(e){setGmMessage(nativeApp&&e instanceof TypeError?'Servidor do PC indisponível.':String(e));}finally{setConfirmEnd(false);}}
   useEffect(()=>{if(error)console.error('[Caroba]',error);},[error]);
   async function upload(file:File):Promise<string>{const response=await serverFetch('/api/upload',{method:'POST',headers:{Authorization:`Bearer ${masterKey}`,'Content-Type':file.type},body:file});const data=await response.json();if(!response.ok)throw Error(data.error);return data.url;}
   async function importMap(file:File){if(!snap)return;if(snap.scene.size==='image'&&!confirm('Se o novo mapa reduzir os limites, os elementos serão reposicionados para dentro. Continuar?'))return;try{const image=await upload(file);send({type:'setMap',image,imageX:snap.map.imageX,imageY:snap.map.imageY,imageScale:snap.map.imageScale,reposition:snap.scene.size==='image',fitToScene:true});}catch(e){setError(String(e));}}
@@ -192,13 +265,67 @@ function App(){
   async function createQuickTokens(){const label=quickName.trim();if(!snap||!isMaster||!label)return;try{const image=quickImage?await upload(quickImage):null;const center=gridViewportCenter.current;const position=center?{x:Math.floor(center.x),y:Math.floor(center.y)}:nextOpenCell(snap.tokens);send({type:'createTokens',name:label,quantity:quickQuantity,x:position.x,y:position.y,color:'#c27a65',size:quickSize,ownerId:quickOwner||null,image,hidden:quickHidden});setQuickName('');setQuickQuantity(1);setQuickSize(1);setQuickHidden(false);setQuickImage(null);setQuickTokenOpen(false);setGridToolMenuOpen(false);}catch(cause){setError(String(cause));}}
   function chooseMapTool(next:Tool){setTool(next);setGridToolMenuOpen(false);setGmPanelOpen(false);setSelectedIds([]);}
   const room=snap?.room;
+  const activeRooms=rooms.filter(item=>item.active);
+  const resumeRoom=activeRooms.find(item=>item.id===lastGmRoom)??activeRooms[0];
+  const campaignName=(campaignId:string)=>campaigns.find(campaign=>campaign.id===campaignId)?.name??'Campanha';
+  function openInvite(){
+    setModuleMenuOpen(false);
+    refreshNetwork(version=>version+1);
+    setInviteOpen(true);
+  }
+  const inviteProps=room&&isMaster?{
+    code:room.code,addresses,address:ip,invitation:qr?.key===qrKey?qr.invite:null,
+    problem:networkProblem||qrProblem,players:connectedPlayers,onAddress:setIp,
+    onRefresh:()=>refreshNetwork(version=>version+1)
+  }:null;
+  if(invitedRoom&&!snap)return <main className="invited-player">
+    <form onSubmit={event=>{event.preventDefault();void join();}}>
+      <span className="invite-brand">CAROBA RPG</span>
+      <h1>Entrar na sala {invitedRoom}</h1>
+      {joining?<p role="status">Conectando à sala…</p>:<>
+        <label>Seu nome<input autoComplete="nickname" value={name} onChange={event=>setName(event.target.value)} placeholder="Como vão chamar você?" maxLength={40}/></label>
+        <button type="submit" disabled={!name.trim()}>Entrar na sala</button>
+      </>}
+      {error&&<p role="alert">{error}</p>}
+    </form>
+  </main>;
   return <div className="app">
     {sheetLoaded&&<React.Suspense fallback={null}><SheetApp active={area==='sheet'} isMaster={isMaster} campaignId={snap?.room.campaignId||campaigns[0]?.id||null} cacheKey={code&&(isMaster||localStorage.getItem(`caroba-session-${code}`))?`${code}:${isMaster?'gm':localStorage.getItem(`caroba-session-${code}`)}`:null} snap={snap} connected={connected} send={send} api={api} ensureCampaign={ensureSheetCampaign} onRoll={rollFromSheet} focusSheetId={focusSheetId} onFocusHandled={()=>setFocusSheetId(null)}/></React.Suspense>}
     {referenceLoaded&&<React.Suspense fallback={null}><ReferenceApp active={area==='reference'} isMaster={isMaster} campaignId={snap?.room.campaignId||campaigns[0]?.id||null} connected={connected} roomCode={snap?.room.code||null} changeVersion={referenceVersion} request={referenceRequest} ensureCampaign={ensureSheetCampaign} source={referenceSource} onSourceChange={setReferenceSource}/></React.Suspense>}
     {diceLoaded&&<iframe ref={diceFrame} className={`dice-embedded ${area==='dice'?'active':''}`} title="Caroba Dice" src={nativeApp?'/dice/index.html':'/dice/'} onLoad={updateDiceContext}/>}
-    {area==='gm'&&isMaster&&!snap&&<main className="gm-area"><h1>GM</h1>{gmPairCode&&<p className="gm-pair-code">Autorizar dispositivo: <strong>{gmPairCode}</strong><small>Código válido por 10 minutos.</small><button onClick={refreshGmPair}>Novo código</button></p>}<section className="gm-server-inline"><button onClick={()=>setGmServerOpen(value=>!value)}>Servidores</button>{gmServerOpen&&<LanServerPicker value={lanInput} onChange={value=>{setLanInput(value);setLanReady(false);setLanMessage('');}} onConnect={origin=>void configureLan(origin)} busy={lanBusy} message={lanMessage} connected={!nativeApp||lanReady}/>}</section>{gmMessage&&<p role="status">{gmMessage}</p>}{isMaster?<>{campaigns.length===0&&<button className="open-local" disabled={openingRoom} onClick={()=>void createRoom()}>{openingRoom?'Abrindo sala…':'Abrir primeira sala'}</button>}<button disabled>Abrir sala online <small>Em breve</small></button><h2>Campanhas salvas</h2>{campaigns.length===0?<p>Sua primeira campanha será criada ao abrir uma sala.</p>:campaigns.map(c=><section className="campaign" key={c.id}><strong>{c.name}</strong>{!rooms.some(r=>r.campaignId===c.id&&r.active)&&<button onClick={()=>void createRoom(c.id)}>Iniciar sessão</button>}{rooms.filter(r=>r.campaignId===c.id&&r.active).map(r=><button className="room" key={r.id} onClick={()=>openRoom(r)}>Continuar sessão <span>{r.code}</span></button>)}{rooms.filter(r=>r.campaignId===c.id&&!r.active).map(r=><div className="ended-room" key={r.id}><span>Sala encerrada {r.code.slice(0,4)}</span><details><summary aria-label={`Opções da sala encerrada ${r.code.slice(0,4)}`}>⋮</summary><button onClick={()=>void removeEndedRoom(c.id,r.id)}>Excluir sala</button></details></div>)}{rooms.some(r=>r.campaignId===c.id&&!r.active)&&<button className="gm-secondary" onClick={()=>void removeEndedRoom(c.id)}>Limpar salas antigas</button>}</section>)}<button className="gm-secondary" onClick={createCampaign}>Nova campanha</button><section className="gm-reference-link"><h2>Referência da campanha</h2><button onClick={()=>{setReferenceSource('campaign');setReferenceLoaded(true);setArea('reference');}}>Gerenciar materiais</button></section></>:<p>Autorize este dispositivo para abrir uma sala. Aqui você pode entrar pelo Grid com o código da mesa.</p>}</main>}
-    {area==='gm'&&isMaster&&snap&&<main className="gm-area gm-session-hub"><h1>GM · Sessão</h1>{gmPairCode&&<p className="gm-pair-code">Autorizar dispositivo: <strong>{gmPairCode}</strong><small>Código válido por 10 minutos.</small><button onClick={refreshGmPair}>Novo código</button></p>}<section className="gm-server-inline"><button onClick={()=>setGmServerOpen(value=>!value)}>Servidores</button>{gmServerOpen&&<LanServerPicker value={lanInput} onChange={value=>{setLanInput(value);setLanReady(false);setLanMessage('');}} onConnect={origin=>void configureLan(origin)} busy={lanBusy} message={lanMessage} connected={!nativeApp||lanReady}/>}</section>{gmMessage&&<p role="status">{gmMessage}</p>}<section className="campaign"><h2>Sala {snap.room.code}</h2><p>{connected?'Conectada':'Reconectando…'} · {connectedPlayers.length} jogador{connectedPlayers.length===1?'':'es'}</p>{qr&&<div className="gm-share"><img src={qr.qr} alt={`QR Code da sala ${snap.room.code}`}/><code>{qr.url}</code><button onClick={()=>navigator.clipboard.writeText(qr.url).catch(()=>setError('Não foi possível copiar o link'))}>Copiar link</button></div>}{ips.length>1&&<label>Rede local<select value={ip} onChange={e=>setIp(e.target.value)}>{ips.map(address=><option key={address}>{address}</option>)}</select></label>}<h3>Jogadores</h3>{snap.players.length?snap.players.map(player=><div key={player.id}>{player.name}{connectedPlayers.some(item=>item.id===player.id)?' · online':' · offline'}</div>):<p>Ninguém entrou ainda.</p>}<button onClick={()=>setArea('grid')}>Abrir Grid</button></section><section className="campaign display-manager"><h2>Tela da Mesa</h2><button onClick={()=>void openDisplay()}>Abrir Tela da Mesa</button><label>Mostrar<select value={displayMode} onChange={event=>setDisplayMode(event.target.value as RoomDisplaySettings['mode'])}><option value="grid">Grid atual</option><option value="reference">Material da Referência</option><option value="neutral">Tela neutra / campanha</option></select></label>{displayMode==='reference'&&<><label>Material<select value={displayFileId} onChange={event=>setDisplayFileId(event.target.value)}><option value="">Escolha um material</option>{displayFiles.map(file=><option key={file.id} value={file.id}>{file.name}</option>)}</select></label>{displayFiles.find(file=>file.id===displayFileId)?.mimeType==='application/pdf'&&<label>Página (opcional)<input type="number" min="1" max="10000" inputMode="numeric" value={displayPage} onChange={event=>setDisplayPage(event.target.value)}/></label>}</>}<label className="display-roll-toggle"><input type="checkbox" checked={displayLastRoll} onChange={event=>setDisplayLastRoll(event.target.checked)}/> Mostrar última rolagem pública</label><button onClick={()=>void saveDisplay()} disabled={displaySaving||(displayMode==='reference'&&!displayFileId)}>{displaySaving?'Salvando…':'Atualizar Tela da Mesa'}</button>{displayAccess&&<div className="display-access"><img src={displayAccess.qr} alt="QR Code da Tela da Mesa"/><a href={displayAccess.url} target="_blank" rel="noreferrer">Abrir link da Tela da Mesa</a></div>}</section><section className="campaign"><h2>Referência da campanha</h2><button onClick={()=>{setReferenceSource('campaign');setReferenceLoaded(true);setArea('reference');}}>Gerenciar materiais</button></section><section className="campaign"><h2>Histórico de salas</h2>{rooms.filter(item=>item.campaignId===snap.room.campaignId&&!item.active).map(item=><div className="ended-room" key={item.id}><span>Sala encerrada {item.code.slice(0,4)}</span><details><summary aria-label={`Opções da sala encerrada ${item.code.slice(0,4)}`}>⋮</summary><button onClick={()=>void removeEndedRoom(snap.room.campaignId,item.id)}>Excluir sala</button></details></div>)}{rooms.some(item=>item.campaignId===snap.room.campaignId&&!item.active)?<button onClick={()=>void removeEndedRoom(snap.room.campaignId)}>Limpar salas antigas</button>:<p>Nenhuma sala encerrada.</p>}</section><section className="campaign"><h2>Encerrar sessão</h2>{!confirmEnd?<button className="danger" onClick={()=>setConfirmEnd(true)}>Encerrar sessão</button>:<div className="gm-session-confirm"><p>Encerrar esta sessão?</p><button onClick={()=>setConfirmEnd(false)}>Cancelar</button><button className="danger" onClick={()=>void endRoom(true)}>Encerrar</button></div>}</section></main>}
-    {area==='gm'&&!isMaster&&<main className="gm-area gm-mobile-pair"><h1>GM</h1><p>Autorize este dispositivo uma vez para gerenciar campanhas.</p><LanServerPicker value={lanInput} onChange={value=>{setLanInput(value);setLanReady(false);setLanMessage('');}} onConnect={origin=>void configureLan(origin)} busy={lanBusy} message={lanMessage} connected={!nativeApp||lanReady}/>{(!nativeApp||lanReady)&&<section className="campaign"><h2>Autorizar este dispositivo</h2><p>Informe o código mostrado na área GM de um dispositivo autorizado ou na inicialização do servidor. É necessário apenas uma vez por servidor.</p><label>Código de pareamento<input value={gmPairInput} maxLength={8} autoCapitalize="characters" onChange={event=>setGmPairInput(event.target.value.toUpperCase())}/></label><button disabled={gmPairBusy||!gmPairInput.trim()} onClick={()=>void pairGm()}>{gmPairBusy?'Conectando…':'Acessar campanhas'}</button></section>}{gmMessage&&<p role="status">{gmMessage}</p>}{lanMessage&&<p role="status">{lanMessage}</p>}</main>}
+    {area==='gm'&&isMaster&&!snap&&<main className="gm-area"><h1>GM</h1>{gmPairCode&&<details className="gm-pair-controls"><summary>Autorizar outro dispositivo GM</summary><p className="gm-pair-code"><strong>{gmPairCode}</strong><small>Código válido por 10 minutos.</small><button onClick={refreshGmPair}>Novo código</button></p></details>}<section className="gm-server-inline"><button onClick={()=>setGmServerOpen(value=>!value)}>Servidores</button>{gmServerOpen&&<LanServerPicker value={lanInput} onChange={value=>{setLanInput(value);setLanReady(false);setLanMessage('');}} onConnect={origin=>void configureLan(origin)} busy={lanBusy} message={lanMessage} connected={!nativeApp||lanReady}/>}</section>{gmMessage&&<p role="status">{gmMessage}</p>}
+      {catalogLoaded?<section className="campaign gm-room-start">
+        <h2>Mesa presencial</h2>
+        {resumeRoom&&<button className="open-local" disabled={openingRoom} onClick={()=>openRoom(resumeRoom)}>
+          <strong>Continuar sala</strong><span>{campaignName(resumeRoom.campaignId)} · {resumeRoom.name} · {resumeRoom.code}</span>
+        </button>}
+        <button className={resumeRoom?'gm-secondary':'open-local'} disabled={openingRoom} onClick={()=>void createRoom(resumeRoom?.campaignId)}>
+          {openingRoom?'Criando sala…':'Criar sala'}
+        </button>
+      </section>:gmMessage?<button onClick={()=>void loadMaster()}>Tentar carregar salas novamente</button>:<p role="status">Carregando salas…</p>}
+      {catalogLoaded&&<>
+        <h2>Campanhas salvas</h2>
+        {campaigns.length===0?<p>Sua primeira campanha será criada com a sala.</p>:campaigns.map(c=><section className="campaign" key={c.id}>
+          <strong>{c.name}</strong>
+          <button disabled={openingRoom} onClick={()=>void createRoom(c.id)}>Criar sala nesta campanha</button>
+          {activeRooms.filter(r=>r.campaignId===c.id&&r.id!==resumeRoom?.id).map(r=><button className="room" key={r.id} disabled={openingRoom} onClick={()=>openRoom(r)}>
+            Continuar {r.name} <span>{r.code}</span>
+          </button>)}
+          {rooms.filter(r=>r.campaignId===c.id&&!r.active).map(r=><div className="ended-room" key={r.id}><span>Sala encerrada {r.code.slice(0,4)}</span><details><summary aria-label={`Opções da sala encerrada ${r.code.slice(0,4)}`}>⋮</summary><button onClick={()=>void removeEndedRoom(c.id,r.id)}>Excluir sala</button></details></div>)}{rooms.some(r=>r.campaignId===c.id&&!r.active)&&<button className="gm-secondary" onClick={()=>void removeEndedRoom(c.id)}>Limpar salas antigas</button>}
+        </section>)}
+        <button className="gm-secondary" onClick={createCampaign}>Nova campanha</button>
+        <section className="gm-reference-link"><h2>Referência da campanha</h2><button onClick={()=>{setReferenceSource('campaign');setReferenceLoaded(true);setArea('reference');}}>Gerenciar materiais</button></section>
+      </>}
+    </main>}
+    {area==='gm'&&isMaster&&snap&&<main className="gm-area gm-session-hub"><h1>GM · Sessão</h1>{gmPairCode&&<details className="gm-pair-controls"><summary>Autorizar outro dispositivo GM</summary><p className="gm-pair-code"><strong>{gmPairCode}</strong><small>Código válido por 10 minutos.</small><button onClick={refreshGmPair}>Novo código</button></p></details>}<section className="gm-server-inline"><button onClick={()=>setGmServerOpen(value=>!value)}>Servidores</button>{gmServerOpen&&<LanServerPicker value={lanInput} onChange={value=>{setLanInput(value);setLanReady(false);setLanMessage('');}} onConnect={origin=>void configureLan(origin)} busy={lanBusy} message={lanMessage} connected={!nativeApp||lanReady}/>}</section>{gmMessage&&<p role="status">{gmMessage}</p>}<section className="campaign gm-room-invite">
+      <h2>{snap.room.name} · Sala {snap.room.code}</h2>
+      <p>{campaignName(snap.room.campaignId)} · {connected?'Conectada':'Reconectando…'}</p>
+      <h3>Convidar jogadores</h3>
+      {inviteProps&&<RoomInvite {...inviteProps}/>}
+      <button className="open-local" onClick={()=>setArea('grid')}>Abrir Grid</button>
+    </section><section className="campaign display-manager"><h2>Tela da Mesa</h2><button onClick={()=>void openDisplay()}>Abrir Tela da Mesa</button><label>Mostrar<select value={displayMode} onChange={event=>setDisplayMode(event.target.value as RoomDisplaySettings['mode'])}><option value="grid">Grid atual</option><option value="reference">Material da Referência</option><option value="neutral">Tela neutra / campanha</option></select></label>{displayMode==='reference'&&<><label>Material<select value={displayFileId} onChange={event=>setDisplayFileId(event.target.value)}><option value="">Escolha um material</option>{displayFiles.map(file=><option key={file.id} value={file.id}>{file.name}</option>)}</select></label>{displayFiles.find(file=>file.id===displayFileId)?.mimeType==='application/pdf'&&<label>Página (opcional)<input type="number" min="1" max="10000" inputMode="numeric" value={displayPage} onChange={event=>setDisplayPage(event.target.value)}/></label>}</>}<label className="display-roll-toggle"><input type="checkbox" checked={displayLastRoll} onChange={event=>setDisplayLastRoll(event.target.checked)}/> Mostrar última rolagem pública</label><button onClick={()=>void saveDisplay()} disabled={displaySaving||(displayMode==='reference'&&!displayFileId)}>{displaySaving?'Salvando…':'Atualizar Tela da Mesa'}</button>{displayAccess&&<div className="display-access"><img src={displayAccess.qr} alt="QR Code da Tela da Mesa"/><a href={displayAccess.url} target="_blank" rel="noreferrer">Abrir link da Tela da Mesa</a></div>}</section><section className="campaign"><h2>Referência da campanha</h2><button onClick={()=>{setReferenceSource('campaign');setReferenceLoaded(true);setArea('reference');}}>Gerenciar materiais</button></section><section className="campaign"><h2>Histórico de salas</h2>{rooms.filter(item=>item.campaignId===snap.room.campaignId&&!item.active).map(item=><div className="ended-room" key={item.id}><span>Sala encerrada {item.code.slice(0,4)}</span><details><summary aria-label={`Opções da sala encerrada ${item.code.slice(0,4)}`}>⋮</summary><button onClick={()=>void removeEndedRoom(snap.room.campaignId,item.id)}>Excluir sala</button></details></div>)}{rooms.some(item=>item.campaignId===snap.room.campaignId&&!item.active)?<button onClick={()=>void removeEndedRoom(snap.room.campaignId)}>Limpar salas antigas</button>:<p>Nenhuma sala encerrada.</p>}</section><section className="campaign"><h2>Encerrar sessão</h2>{!confirmEnd?<button className="danger" onClick={()=>setConfirmEnd(true)}>Encerrar sessão</button>:<div className="gm-session-confirm"><p>Encerrar esta sessão?</p><button onClick={()=>setConfirmEnd(false)}>Cancelar</button><button className="danger" onClick={()=>void endRoom(true)}>Encerrar</button></div>}</section></main>}
+    {area==='gm'&&invitedRoom&&<main className="gm-area"><h1>GM</h1><p><a href="/mestre">Abrir painel do mestre</a></p></main>}
+    {area==='gm'&&!isMaster&&!invitedRoom&&<main className="gm-area gm-mobile-pair"><h1>GM</h1><p>Autorize este dispositivo uma vez para gerenciar campanhas.</p><LanServerPicker value={lanInput} onChange={value=>{setLanInput(value);setLanReady(false);setLanMessage('');}} onConnect={origin=>void configureLan(origin)} busy={lanBusy} message={lanMessage} connected={!nativeApp||lanReady}/>{(!nativeApp||lanReady)&&<section className="campaign"><h2>Autorizar este dispositivo</h2><p>Informe o código mostrado na área GM de um dispositivo autorizado ou na inicialização do servidor. É necessário apenas uma vez por servidor.</p><label>Código de pareamento<input value={gmPairInput} maxLength={8} autoCapitalize="characters" onChange={event=>setGmPairInput(event.target.value.toUpperCase())}/></label><button disabled={gmPairBusy||!gmPairInput.trim()} onClick={()=>void pairGm()}>{gmPairBusy?'Conectando…':'Acessar campanhas'}</button></section>}{gmMessage&&<p role="status">{gmMessage}</p>}{lanMessage&&<p role="status">{lanMessage}</p>}</main>}
     <div className={`grid-stage ${area==='grid'?'active':''} ${isMaster?'gm-grid-stage':''} ${['area','fog','erase'].includes(tool)?'drawing-tool':''}`}>
     {area==='grid'&&!snap&&<div className="join"><h1>Entrar em uma mesa</h1><LanServerPicker value={lanInput} onChange={value=>{setLanInput(value);setLanReady(false);setLanMessage('');}} onConnect={origin=>void configureLan(origin)} busy={lanBusy} message={lanMessage} connected={!nativeApp||lanReady}/><label>Código da sala<input aria-label="Código de quatro dígitos" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="0000" inputMode="numeric" pattern="[0-9]*" maxLength={4} onKeyDown={e=>{if(e.key==='Enter')enterGridRoom();}}/></label>{!isMaster&&<label>Seu nome<input value={name} onChange={e=>setName(e.target.value)} placeholder="Como vão chamar você?" maxLength={40} onKeyDown={e=>{if(e.key==='Enter')enterGridRoom();}}/></label>}<button disabled={!/^\d{4}$/.test(code)||!isMaster&&!name.trim()||nativeApp&&!lanReady} onClick={enterGridRoom}>Entrar</button>{isMaster&&<button onClick={()=>setArea('gm')}>Abrir ou gerenciar salas no GM</button>}</div>}
     {snap&&<>
@@ -208,7 +335,7 @@ function App(){
       {isMaster&&tokenEditOpen&&selectedToken&&<aside className="token-editor-sheet"><button className="token-editor-close" onClick={()=>setTokenEditOpen(false)}>Fechar</button><TokenEditor key={selectedToken.id} token={selectedToken} abilities={snap.characters.find(c=>c.tokenId===selectedToken.id)?.abilities||[]} players={snap.players} send={send} upload={importTokenImage} uploadAsset={upload}/></aside>}
       {(area==='grid'||area==='gm')&&<div className="grid-quick-rolls" aria-label="Rolagens rápidas"><span className="quick-roll-label">Rolar</span>{[20,12,10,8,6,4].map(sides=><button key={sides} onClick={()=>quickGridRoll(sides)} aria-label={`Rolar d${sides}`}>d{sides}</button>)}<button className="quick-roll-more" onClick={showDiceArea} aria-label="Abrir Dice">+</button></div>}
       {quickRollResult&&<output className="grid-quick-result" aria-live="polite"><strong>{quickRollResult.expression} → {quickRollResult.total}</strong><span>{quickRollResult.rolls.join(', ')}</span></output>}
-      {showRoomPanel&&<aside className="room-panel"><div className="panel-heading"><h2>Sala {room?.code}</h2><button aria-label="Fechar painel da sala" onClick={()=>setShowRoomPanel(false)}>×</button></div>{isMaster&&qr&&<><img src={qr.qr} alt={`QR Code da sala ${room?.code}`}/><code>{qr.url}</code><button onClick={()=>navigator.clipboard.writeText(qr.url).then(()=>setLog(v=>['Link copiado',...v].slice(0,8))).catch(()=>setError('Não foi possível copiar o link'))}>Copiar link</button></>}{isMaster&&ips.length>1&&<label>Rede local<select value={ip} onChange={e=>setIp(e.target.value)}>{ips.map(a=><option key={a}>{a}</option>)}</select></label>}<h3>Jogadores conectados</h3>{connectedPlayers.length?connectedPlayers.map(p=><div key={p.id}>{p.name}</div>):<p>Ninguém entrou ainda.</p>}{isMaster&&<button className="danger" onClick={()=>void endRoom()}>Encerrar sala</button>}</aside>}
+      {showRoomPanel&&<aside className="room-panel"><div className="panel-heading"><h2>Sala {room?.code}</h2><button aria-label="Fechar painel da sala" onClick={()=>setShowRoomPanel(false)}>×</button></div>{inviteProps&&<button onClick={openInvite}>Convidar jogadores</button>}<h3>Jogadores conectados</h3>{connectedPlayers.length?connectedPlayers.map(p=><div key={p.id}>{p.name}</div>):<p>Ninguém entrou ainda.</p>}{isMaster&&<button className="danger" onClick={()=>void endRoom()}>Encerrar sala</button>}</aside>}
       {isMaster&&gmPanelOpen&&!showRoomPanel&&<aside className="master-panel gm-control-panel"><button className="gm-panel-close" onClick={()=>setGmPanelOpen(false)}>Fechar</button><h2>Personagens e tokens</h2><p>Arraste qualquer token no mapa para movê-lo.</p><h3>Jogadores</h3><div className="gm-player-list">{snap.players.map(player=><span key={player.id}>{player.name}{connectedPlayers.some(connected=>connected.id===player.id)?' · online':''}</span>)}</div><form className="quick-token-form" onSubmit={e=>{e.preventDefault();createQuickToken();}}><h3>Novo token</h3><label>Nome<input value={quickName} maxLength={60} onChange={e=>setQuickName(e.target.value)} placeholder="Ex.: Goblin"/></label><label>Dono<select value={quickOwner} onChange={e=>setQuickOwner(e.target.value)}><option value="">Mestre</option>{snap.players.map(player=><option key={player.id} value={player.id}>{player.name}</option>)}</select></label><button type="submit" disabled={!quickName.trim()||!connected}>+ Criar token</button></form><h3>Tokens no mapa</h3><div className="gm-token-list">{snap.tokens.map(token=><button key={token.id} className={selected===token.id?'active':''} onClick={()=>setSelected(token.id)}><span className="token-swatch" style={{background:token.color}}/>{token.name}<small>{snap.players.find(player=>player.id===token.ownerId)?.name||'Mestre'}</small></button>)}</div>{selectedToken&&<><TokenEditor key={selectedToken.id} token={selectedToken} abilities={snap.characters.find(c=>c.tokenId===selectedToken.id)?.abilities||[]} players={snap.players} send={send} upload={importTokenImage} uploadAsset={upload}/>{snap.sheets.some(sheet=>sheet.tokenId===selectedToken.id)&&<button onClick={()=>{setFocusSheetId(snap.sheets.find(sheet=>sheet.tokenId===selectedToken.id)!.id);setSheetLoaded(true);setArea('sheet');}}>Abrir ficha vinculada</button>}</>}</aside>}
       {isMaster&&<>
         {['area','fog','erase'].includes(tool)&&<div className="gm-draw-options" aria-label="Opções da ferramenta">{tool==='area'&&<select aria-label="Efeito visual" value={areaEffect} onChange={event=>setAreaEffect(event.target.value as AreaEffect)}><option value="fire">Criar: fogo</option><option value="water">Criar: água</option><option value="mist">Criar: névoa</option><option value="difficult">Criar: difícil</option></select>}{tool==='fog'&&<select aria-label="Visibilidade" value={fog} onChange={event=>setFog(event.target.value as typeof fog)}><option value="hidden">Fog: esconder</option><option value="partial">Fog: parcial</option><option value="visible">Fog: revelar</option></select>}{tool==='erase'&&<select aria-label="Camada da borracha" value={eraseLayer} onChange={event=>setEraseLayer(event.target.value as typeof eraseLayer)}><option value="terrain">Apagar: terreno</option><option value="fog">Apagar: fog</option></select>}<button className={areaShape==='circle'?'active':''} aria-label="Forma circular" onClick={()=>setAreaShape('circle')}>○</button><button className={areaShape==='rect'?'active':''} aria-label="Forma retangular" onClick={()=>setAreaShape('rect')}>□</button></div>}
@@ -222,7 +349,8 @@ function App(){
       {snap.sessionRolls.length>0&&<details className="session-rolls"><summary>Rolagens da sessão ({snap.sessionRolls.length})</summary><div>{snap.sessionRolls.map(roll=><p key={roll.id}><small>{new Date(roll.createdAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})} · {roll.scope==='gm'?'Só GM':'Mesa'}</small><br/>{roll.by} rolou {roll.result.expression} → <strong>{roll.result.total}</strong><br/><small>{roll.result.rolls.join(', ')}</small></p>)}</div></details>}      {log.length>0&&<div className="roll-log">{log.slice(0,3).map((l,i)=><div key={i}>{l}</div>)}</div>}
     </>}
     </div>
-    {moduleMenuOpen&&<><button className="module-menu-shade" aria-label="Fechar menu de módulos" onClick={()=>setModuleMenuOpen(false)}/><nav className="module-menu" aria-label="Módulos do Caroba RPG"><strong>CAROBA RPG</strong>{([['sheet','Ficha'],['reference','Referência'],['grid','Grid'],['gm','GM']] as [Area,string][]).map(([id,label])=><button key={id} className={area===id?'active':''} onClick={()=>navigateModule(id)}>{label}</button>)}</nav></>}
+    {moduleMenuOpen&&<><button className="module-menu-shade" aria-label="Fechar menu de módulos" onClick={()=>setModuleMenuOpen(false)}/><nav className="module-menu" aria-label="Módulos do Caroba RPG"><strong>CAROBA RPG</strong>{inviteProps&&<button onClick={openInvite}>Convidar jogadores</button>}{([['sheet','Ficha'],['reference','Referência'],['grid','Grid'],['gm','GM']] as [Area,string][]).map(([id,label])=><button key={id} className={area===id?'active':''} onClick={()=>navigateModule(id)}>{label}</button>)}</nav></>}
+    {inviteOpen&&inviteProps&&<RoomInviteDialog {...inviteProps} onClose={()=>setInviteOpen(false)}/>}
     <nav className="global-bottom-nav" aria-label="Navegação principal"><button className={area==='dice'&&diceScreen==='dice'?'active':''} aria-current={area==='dice'&&diceScreen==='dice'?'page':undefined} onClick={()=>navigateDice('dice')}><span className="nav-icon" aria-hidden="true">◇</span><span>Dados</span></button><button className={area==='dice'&&diceScreen==='history'?'active':''} aria-current={area==='dice'&&diceScreen==='history'?'page':undefined} onClick={()=>navigateDice('history')}><span className="nav-icon" aria-hidden="true">▤</span><span>Histórico</span></button><button className={area==='dice'&&diceScreen==='favorites'?'active':''} aria-current={area==='dice'&&diceScreen==='favorites'?'page':undefined} onClick={()=>navigateDice('favorites')}><span className="nav-icon" aria-hidden="true">✦</span><span>Arsenal</span></button><button className={area!=='dice'?'active':''} aria-current={area!=='dice'?'page':undefined} aria-expanded={moduleMenuOpen} onClick={()=>setModuleMenuOpen(value=>!value)}><span className="nav-icon" aria-hidden="true">▦</span><span>RPG</span></button></nav>
     {error&&<div className="error" role="alert" onClick={()=>setError('')}>{friendlyError(error)} ×</div>}
   </div>;

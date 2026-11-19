@@ -40,3 +40,63 @@
 .lan-server-picker details button{width:100%;min-height:44px}
 .app .join:has(.lan-server-picker){justify-content:flex-start;padding:16px 18px}
 .app .join:has(.lan-server-picker) h1{font-size:28px}
+
+.gm-room-start .open-local {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+}
+.gm-room-start .open-local strong { font-size: 18px; }
+.gm-room-invite > h2 { font-size: 24px; margin-bottom: 0; }
+.room-invite {
+  display: grid;
+  grid-template-columns: minmax(140px, 224px) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.room-invite-code img { display: block; width: 100%; border: 6px solid white; border-radius: 8px; }
+.room-invite-details { display: grid; gap: 10px; min-width: 0; }
+.room-invite-details p, .room-invite-details h3 { margin: 0; }
+.room-invite-details h3 span { margin-left: 4px; color: #9cc7b6; }
+.room-invite-link { display: flex; flex-wrap: wrap; gap: 8px; }
+.room-invite-link input { flex: 1 1 100%; min-width: 0; }
+.invite-refresh { justify-self: start; }
+.invite-players { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.invite-players li { background: #24403c; border: 1px solid #456561; border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+.room-invite-dialog {
+  width: min(680px, calc(100vw - 24px));
+  max-height: calc(100dvh - 28px);
+  background: #19262d;
+  color: #e9f3ef;
+  border: 1px solid #456561;
+  border-radius: 12px;
+  padding: 18px;
+}
+.room-invite-dialog::backdrop { background: #0a1017b8; }
+.room-invite-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.room-invite-dialog h2 { margin: 0; font-size: 18px; }
+.invited-player {
+  min-height: 100dvh;
+  padding: 24px;
+  display: grid;
+  place-items: center;
+  background: #14212b;
+}
+.invited-player form {
+  width: min(100%,380px);
+  display: grid;
+  gap: 18px;
+  background: #1c2d36;
+  border: 1px solid #456561;
+  border-radius: 14px;
+  padding: 24px;
+}
+.invited-player h1, .invited-player p { margin: 0; }
+.invited-player h1 { font-size: 26px; }
+.invited-player button, .invited-player input { min-height: 48px; font-size: 16px; }
+.invited-player button:not(:disabled) { background: #a7c6b7; color: #142921; border-color: #a7c6b7; }
+.invite-brand { font-size: 13px; color: #9cc7b6; }
+@media (max-width: 580px) {
+  .room-invite { grid-template-columns: minmax(0, 1fr); }
+  .room-invite-code img { width: min(224px, 100%); margin-inline: auto; }
+}
