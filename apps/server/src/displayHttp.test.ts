@@ -1,5 +1,5 @@
 import { Store } from './db.js';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -65,9 +65,35 @@ describe('acesso da Tela da Mesa em rede local',()=>{
     expect((await call(playerMap,{headers:{'X-Caroba-Room':room.code,'X-Caroba-Session':joined.sessionToken}})).status).toBe(200);
     expect((await call(uploaded.url)).status).toBe(403);
     expect((await call(uploaded.url,{headers:master})).status).toBe(200);
-    const sendRoll=async(scope:'gm'|'table',label:string)=>{activeStep=`atualização após rolagem ${scope}`;const update=nextMessage(display.socket);player.socket.send(JSON.stringify({type:'shareRoll',requestId:crypto.randomUUID(),scope,label,terms:[{sides:20,quantity:1,modifier:0}]}));return update;};
+    const secondJoin=await json<{sessionToken:string}>(await call('/api/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:room.code,name:'Outro jogador'})}));
+    const second=await authenticatedSocket(wsUrl,{type:'auth',code:room.code,sessionToken:secondJoin.sessionToken});
+    const seen=new Map([player.socket,gm.socket,second.socket].map(socket=>[socket,[] as Record<string,any>[]]));
+    for(const [socket,events] of seen)socket.on('message',raw=>events.push(JSON.parse(raw.toString())));
+    const sendRoll=async(scope:'gm'|'table',label:string)=>{
+      activeStep=`atualização após rolagem ${scope}`;
+      const requestId=crypto.randomUUID(),update=nextMessage(display.socket);
+      const terms=scope==='gm'?[{sides:20,quantity:1,modifier:2},{sides:6,quantity:2,modifier:-1}]:[{sides:20,quantity:1,modifier:0}];
+      player.socket.send(JSON.stringify({type:'shareRoll',requestId,scope,label,terms}));
+      const displayEvent=await update;
+      await vi.waitFor(()=>{
+        for(const events of seen.values())expect(events.some(event=>event.type==='snapshot')).toBe(true);
+        const matching=(socket:WebSocket)=>seen.get(socket)!.filter(event=>event.type==='rollShared'&&event.requestId===requestId);
+        expect(matching(player.socket)).toHaveLength(1);
+        expect(matching(gm.socket)).toEqual(matching(player.socket));
+        expect(matching(second.socket)).toEqual(scope==='gm'?[]:matching(player.socket));
+        const {result}=matching(player.socket)[0].roll;
+        expect(result.expression).toBe(scope==='gm'?'1d20+2 + 2d6-1':'1d20');
+        expect(result.total).toBe(result.rolls.reduce((sum:number,face:number)=>sum+face,scope==='gm'?1:0));
+      });
+      for(const events of seen.values())events.length=0;
+      return displayEvent;
+    };
     let publicState=(await sendRoll('gm','Segredo')).data;expect(publicState.lastPublicRoll).toBeNull();expect(JSON.stringify(publicState)).not.toContain('Segredo');
     publicState=(await sendRoll('table','Ataque')).data;expect(publicState.lastPublicRoll).toMatchObject({by:'Samuel',label:'Ataque',result:{expression:'1d20',quantity:1}});
+    const rejected=nextMessage(player.socket),requestId=crypto.randomUUID();
+    player.socket.send(JSON.stringify({type:'shareRoll',requestId,scope:'table',terms:[{sides:20,quantity:1001,modifier:0}]}));
+    expect(await rejected).toMatchObject({type:'rollRejected',requestId});
+    second.socket.close();
     const selectDisplay=async(body:unknown,label:string)=>{activeStep=label;const update=nextMessage(display.socket);const response=await call(`/api/rooms/${room.code}/display`,{method:'PUT',headers:jsonMaster,body:JSON.stringify(body)});expect(response.ok).toBe(true);return (await update).data;};
     const pdfView=await selectDisplay({mode:'reference',referenceFileId:publicPdf.id,page:7,showLastRoll:true},'seleção do PDF');expect(pdfView.content).toMatchObject({type:'reference',file:{id:publicPdf.id,mimeType:'application/pdf'},page:7});
     const imageView=await selectDisplay({mode:'reference',referenceFileId:publicImage.id,page:null,showLastRoll:false},'seleção da imagem');expect(imageView.content).toMatchObject({type:'reference',file:{id:publicImage.id,mimeType:'image/png'},page:null});

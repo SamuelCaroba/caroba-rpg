@@ -192,6 +192,18 @@ describe('biblioteca e IndexedDB',()=>{
     expect(entry.total).toBe(-3);
     expect((await DiceLibrary.create(repo)).getState().history[0]).toMatchObject({id:entry.id,expression:'1d100-20',label:'Evento'});
   });
+  it('persiste destinatários novos e continua lendo entradas antigas',async()=>{
+    const repo=new IndexedDbDiceRepository(fakeIndexedDB,name());
+    const library=await DiceLibrary.create(repo);
+    const result=new DiceEngine(new FixedRandom([0])).rollTerms([{sides:20,quantity:1,modifier:2},{sides:6,quantity:2,modifier:-1}]);
+    const privateRoll=library.recordResult(result,'Ataque','gm');
+    const localRoll=library.rollExpression('1d4');
+    await library.flush();
+    const saved=(await repo.load())!;
+    expect(saved.history).toMatchObject([{id:localRoll.id,scope:'local'},{id:privateRoll.id,scope:'gm',label:'Ataque',expression:'1d20+2 + 2d6-1',total:4}]);
+    const {scope,...oldEntry}=saved.history[0];
+    expect(parseStoredState({...saved,history:[oldEntry]}).history[0].scope).toBeUndefined();
+  });
   it('aplica limite configurável ao histórico',async()=>{
     const library=await DiceLibrary.create(new MemoryRepository());library.setSettings({historyLimit:20});for(let i=0;i<25;i++)library.rollExpression('1d6');
     expect(library.getState().history).toHaveLength(20);

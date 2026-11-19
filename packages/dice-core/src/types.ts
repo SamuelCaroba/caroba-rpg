@@ -19,7 +19,8 @@ export interface RollResult {
   expression: string; sides: number; quantity: number; modifier: number; rolls: number[]; total: number;
   parts?: Omit<RollResult,'parts'>[];
 }
-export interface HistoryEntry extends RollResult { id: string; createdAt: number; label?: string }
+export type RollScope = "local" | "table" | "gm";
+export interface HistoryEntry extends RollResult { id: string; createdAt: number; label?: string; scope?: RollScope }
 export interface DiceSettings { historyLimit: number; haptics: boolean }
 export interface DiceState {
   schemaVersion: 1; definitions: DieDefinition[]; presets: DicePreset[];

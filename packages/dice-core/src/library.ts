@@ -1,7 +1,7 @@
 import { DiceEngine, secureRandomValues } from './engine.js';
 import { exportPresetBundle, parsePresetBundle } from './importExport.js';
 import { formatFavoriteExpression, parseExpression, validateDiceInput } from './parser.js';
-import { CLASSIC_SIDES, type ArsenalIcon, type DiceAppearance, type DiceInput, type DicePreset, type DiceRepository, type DiceSettings, type DiceState, type DieDefinition, type DieIcon, type DieVisual, type FavoriteRoll, type HistoryEntry, type PresetDie, type RollResult } from './types.js';
+import { CLASSIC_SIDES, type ArsenalIcon, type DiceAppearance, type DiceInput, type DicePreset, type DiceRepository, type DiceSettings, type DiceState, type DieDefinition, type DieIcon, type DieVisual, type FavoriteRoll, type HistoryEntry, type PresetDie, type RollResult, type RollScope } from './types.js';
 
 const colors=['#ef8076','#ebb969','#76bec3','#83bca2','#a891dc','#74a9e8','#d38dc2'];
 export function newId():string {
@@ -232,20 +232,20 @@ export class DiceLibrary {
       return {...state,favorites};
     });
   }
-  private record(result:RollResult,label?:string){
-    const entry:HistoryEntry={...result,id:newId(),createdAt:Date.now(),...(label?{label}:{})};
+  private record(result:RollResult,label?:string,scope:RollScope="local"){
+    const entry:HistoryEntry={...result,id:newId(),createdAt:Date.now(),scope,...(label?{label}:{})};
     this.change(state=>state.history.some(h=>h.id===entry.id)?state:{
       ...state,history:[entry,...state.history].slice(0,state.settings.historyLimit)
     });
     return entry;
   }
-  recordResult(result:RollResult,label?:string):HistoryEntry {
+  recordResult(result:RollResult,label?:string,scope:RollScope="local"):HistoryEntry {
     const terms=result.parts?.map(({sides,quantity,modifier})=>({sides,quantity,modifier}))??[{sides:result.sides,quantity:result.quantity,modifier:result.modifier}];
     const expression=formatFavoriteExpression(terms);
     if(result.expression!==expression||result.rolls.length!==terms.reduce((n,t)=>n+t.quantity,0)||result.total!==result.rolls.reduce((n,v)=>n+v,0)+terms.reduce((n,t)=>n+t.modifier,0))throw Error('Resultado compartilhado inválido.');
     let offset=0;
     for(const term of terms){const faces=result.rolls.slice(offset,offset+term.quantity);if(faces.some(face=>!Number.isInteger(face)||face<1||face>term.sides))throw Error('Resultado compartilhado inválido.');offset+=term.quantity;}
-    return this.record(result,label);
+    return this.record(result,label,scope);
   }
   rollItem(id:string,quantity:number,modifier:number):HistoryEntry{const item=this.item(id),die=this.definition(item.definitionId);const result=this.engine.rollDice({sides:die.sides,quantity,modifier});return this.record(result,item.name||die.name);}
   rollExpression(expression:string,label?:string):HistoryEntry{return this.record(this.engine.roll(expression),label);}

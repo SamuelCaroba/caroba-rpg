@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { DiceLibrary, MAX_MODIFIER, MAX_QUANTITY, MAX_SIDES, newId, parseExpression, parsePresetBundle, validateDiceInput, type DiceInput, type DicePreset, type DiceRepository, type DiceState, type FavoriteRoll, type HistoryEntry, type PresetDie, type RollResult } from '@caroba/dice-core';
+import { DiceLibrary, MAX_MODIFIER, MAX_QUANTITY, MAX_SIDES, newId, parseExpression, parsePresetBundle, validateDiceInput, type DiceInput, type DicePreset, type DiceRepository, type DiceState, type FavoriteRoll, type HistoryEntry, type PresetDie, type RollResult, type RollScope } from '@caroba/dice-core';
 import { IndexedDbDiceRepository } from './storage';
 import { ArsenalBoundary } from './ArsenalBoundary';
 import { DieCard } from './DieCard';
@@ -8,7 +8,7 @@ import { DiceDialog } from './DiceDialog';
 import { dieColor } from './diceColor';
 import { ArsenalEditor } from './ArsenalEditor';
 import { ArsenalIconArt } from './ArsenalIcon';
-import { dispatchRoll } from './rollChannel';
+import { dispatchRoll, rollDestinations } from './rollChannel';
 import { DiceArt } from './DiceArt';
 import { appearanceForDie, isStandardDie, modelsForDie } from './diceVisualModels';
 import { checkDieImage, useDieImage } from './DieImage';
@@ -79,9 +79,11 @@ function App(){
   },[dialog,result,editingFavorite,menu,screen,editingDice,reorder]);
   useEffect(()=>{if(screen!=='dice'){setEditingDice(false);setReorder(false);}},[screen]);
   const roomConnectedRef=useRef(false);
+  const [roomConnected,setRoomConnected]=useState(false);
+  const [rollScope,setRollScope]=useState<RollScope>("local");
   const screenScroll=useRef<Record<Screen,number>>({dice:0,history:0,favorites:0});
   const restoreScroll=(screen:Screen)=>(element:HTMLElement|null)=>{if(element)element.scrollTop=screenScroll.current[screen];};
-  const pending=useRef(new Map<string,{label?:string;timer:number}>());
+  const pending=useRef(new Map<string,{label?:string;timer:number;scope:Exclude<RollScope,"local">}>());
   const sheetRollHandler=useRef<(expression:string,label:string,scope:'local'|'table'|'gm')=>void>(()=>{});
   const [importCandidate,setImportCandidate]=useState<{json:string;presets:number;dice:number}|null>(null);
   useEffect(()=>{
@@ -100,7 +102,16 @@ function App(){
     if(window.parent===window)return;
     const receive=(event:MessageEvent)=>{
       if(event.origin!==location.origin||event.source!==window.parent||event.data?.source!=='caroba-rpg')return;
-      if(event.data.type==='session')roomConnectedRef.current=Boolean(event.data.connected);
+      if(event.data.type==='session'){
+        const connected=Boolean(event.data.connected);
+        roomConnectedRef.current=connected;
+        setRoomConnected(connected);
+        if(!connected&&pending.current.size){
+          for(const request of pending.current.values())clearTimeout(request.timer);
+          pending.current.clear();
+          setError('Conexão perdida antes da confirmação. Confira as rolagens da sessão ao reconectar ou selecione Só eu para rolar localmente.');
+        }
+      }
       if(event.data.type==='navigate'&&['dice','history','favorites'].includes(event.data.screen)){
         const next=event.data.screen as Screen;
         if(next!=='favorites')setEditingFavorite(null);
@@ -114,10 +125,16 @@ function App(){
           window.parent.postMessage({source:'caroba-dice',type:'gridRollResult',result:{expression:entry.expression,rolls:entry.rolls,total:entry.total}},location.origin);
         }catch(e){setError(message(e));}
       }
+      if(event.data.type==='rollRejected'){
+        const request=pending.current.get(event.data.requestId);
+        if(!request)return;
+        clearTimeout(request.timer);pending.current.delete(event.data.requestId);
+        setError(event.data.message);
+      }
       if(event.data.type==='rollResult'){
-        const item=pending.current.get(event.data.requestId);if(!item)return;
+        const item=pending.current.get(event.data.requestId);if(!item||event.data.roll?.scope!==item.scope)return;
         clearTimeout(item.timer);pending.current.delete(event.data.requestId);
-        try{const entry=library.current!.recordResult(event.data.roll.result as RollResult,item.label);setResult(entry);void library.current!.flush().catch(e=>setError(message(e)));}
+        try{const entry=library.current!.recordResult(event.data.roll.result as RollResult,item.label,item.scope);setResult(entry);void library.current!.flush().catch(e=>setError(message(e)));}
         catch(e){setError(message(e));}
       }
     };
@@ -134,13 +151,39 @@ function App(){
     if(terms.reduce((n,t)=>n+t.quantity,0)>1000){setError('Na sala, use até 1000 dados por rolagem.');return;}
     const requestId=newId();
     const timer=window.setTimeout(()=>{pending.current.delete(requestId);setError('A mesa não respondeu à rolagem. Tente novamente.');},10000);
-    pending.current.set(requestId,{label,timer});
+    pending.current.set(requestId,{label,timer,scope:destination});
     window.parent.postMessage({source:'caroba-dice',type:'rollRequest',requestId,scope:destination,terms,label},location.origin);
   }
-  function rollItem(id:string){const n=Number(quantityText),m=Number(modifierText);const entry=run(()=>library.current!.rollItem(id,n,m));if(entry){setResult(entry);if(state?.settings.haptics&&navigator.vibrate)navigator.vibrate(12);}}
-  function rollFavorite(id:string){const entry=run(()=>library.current!.rollFavorite(id));if(entry){setResult(entry);if(state?.settings.haptics&&navigator.vibrate)navigator.vibrate(12);}}
+  function routeRoll(scope:RollScope, input:()=>{terms:DiceInput[];label?:string}, local:()=>HistoryEntry, vibrate=false){
+    setError('');
+    try{
+      dispatchRoll(scope,roomConnectedRef.current,()=>{
+        const entry=run(local);
+        if(entry){
+          setResult(entry);
+          if(vibrate&&state?.settings.haptics&&navigator.vibrate)navigator.vibrate(12);
+        }
+      },()=>{
+        const {terms,label}=input();
+        requestRoomRoll(terms,label,scope as 'table'|'gm');
+      });
+    }catch(error){setError(message(error));}
+  }
+  function rollItem(id:string){const n=Number(quantityText),m=Number(modifierText);routeRoll(rollScope,()=>{
+    const item=active?.dice.find(d=>d.id===id),definition=state?.definitions.find(d=>d.id===item?.definitionId);
+    if(!definition)throw Error('Dado fora do preset atual.');
+    return {terms:[{sides:definition.sides,quantity:n,modifier:m}],label:item?.name||definition.name};
+  },()=>library.current!.rollItem(id,n,m),true);}
+  function rollFavorite(id:string){routeRoll(rollScope,()=>{
+    const favorite=state?.favorites.find(f=>f.id===id);
+    if(!favorite)throw Error('Favorito inexistente.');
+    return {terms:favorite.terms??[parseExpression(favorite.expression)],label:favorite.name};
+  },()=>library.current!.rollFavorite(id),true);}
   function repeatRoll(entry:HistoryEntry){const repeated=run(()=>library.current!.repeatHistory(entry.id));if(repeated)setResult(repeated);}
-  sheetRollHandler.current=(expression,label,destination)=>{setScreen('dice');try{dispatchRoll(destination,roomConnectedRef.current,()=>{const entry=run(()=>library.current!.rollExpression(expression,label));if(entry)setResult(entry);},()=>{const parsed=parseExpression(expression);requestRoomRoll([{sides:parsed.sides,quantity:parsed.quantity,modifier:parsed.modifier}],label,destination as 'table'|'gm');});}catch(e){setError(message(e));}};
+  sheetRollHandler.current=(expression,label,destination)=>{
+    setScreen('dice');
+    routeRoll(destination,()=>({terms:[parseExpression(expression)],label}),()=>library.current!.rollExpression(expression,label));
+  };
   function openAdd(){setChosenImage(null);setDieForm({...emptyDie});setDialog('addDie');setMenu(false);}
   function openEdit(id:string){
     const item=active?.dice.find(d=>d.id===id),die=state?.definitions.find(d=>d.id===item?.definitionId);
@@ -188,6 +231,12 @@ function App(){
       <button onClick={()=>menuAction(()=>{setHistoryLimit(String(state.settings.historyLimit));setHaptics(state.settings.haptics);setDialog('settings');})}>Configurações</button>
     </nav></>}
     <input ref={fileInput} tabIndex={-1} className="visually-hidden" type="file" accept="application/json,.json" onChange={e=>{const file=e.target.files?.[0];if(file)void loadImport(file);e.target.value='';}}/>
+    {(screen==='dice'||screen==='favorites')&&(roomConnected||rollScope!=='local')&&<label className="roll-destination">
+      Destino da rolagem
+      <select value={rollScope} onChange={event=>setRollScope(event.target.value as RollScope)}>
+        <option value="local">Só eu</option><option value="table">Mesa</option><option value="gm">Só GM</option>
+      </select>
+    </label>}
     {screen==='dice'&&<>
       {editingDice&&<div className="reorder-banner"><span>Toque em um dado para personalizar.</span><button onClick={()=>{setEditingDice(false);menuButton.current?.focus();}}>Concluir</button></div>}
       {reorder&&<div className="reorder-banner"><span>Segure e arraste um dado para mudar a ordem. Segure e solte para ver outras opções.</span><button onClick={()=>setReorder(false)}>Concluir</button></div>}
@@ -196,7 +245,7 @@ function App(){
       </main>
       <footer className="roll-controls"><div className="control"><label htmlFor="quantity">Quantidade</label><div className="stepper"><button aria-label="Diminuir quantidade" onClick={()=>setQuantityText(String(Math.max(1,Number(quantityText||1)-1)))}>−</button><input id="quantity" inputMode="numeric" type="text" value={quantityText} onChange={e=>{if(/^\d*$/.test(e.target.value))setQuantityText(e.target.value);}} onBlur={()=>setQuantityText(String(Math.max(1,Math.min(MAX_QUANTITY,Number(quantityText)||1))))}/><button aria-label="Aumentar quantidade" onClick={()=>setQuantityText(String(Math.min(MAX_QUANTITY,Number(quantityText||1)+1)))}>+</button></div></div><div className="control"><label htmlFor="modifier">Modificador</label><div className="stepper"><button aria-label="Diminuir modificador" onClick={()=>setModifierText(signed(Math.max(-MAX_MODIFIER,Number(modifierText||0)-1)))}>−</button><input id="modifier" inputMode="numeric" type="text" value={modifierText} onChange={e=>{if(/^[+-]?\d*$/.test(e.target.value))setModifierText(e.target.value);}} onFocus={e=>e.target.select()} onBlur={()=>setModifierText(signed(Math.max(-MAX_MODIFIER,Math.min(MAX_MODIFIER,Number(modifierText)||0))))}/><button aria-label="Aumentar modificador" onClick={()=>setModifierText(signed(Math.min(MAX_MODIFIER,Number(modifierText||0)+1)))}>+</button></div></div></footer>
     </>}
-    {screen==='history'&&<main className="list-screen" ref={restoreScroll('history')} onScroll={event=>{screenScroll.current.history=event.currentTarget.scrollTop;}}><div className="section-heading"><h1>Histórico</h1><button disabled={!state.history.length} onClick={()=>{if(confirm('Limpar todo o histórico?'))run(()=>library.current!.clearHistory());}}>Limpar</button></div>{state.history.length===0?<div className="empty-state">As rolagens aparecerão aqui.</div>:<>{state.history.slice(0,visibleHistoryCount).map(h=><article className="history-row" key={h.id}><button className="history-details" onClick={()=>setResult(h)} aria-label={`Ver detalhes de ${h.expression}`}><span><time>{new Date(h.createdAt).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</time><strong>{h.label?`${h.label} · `:''}{h.expression}</strong><small>{h.rolls.slice(0,24).join(', ')}{h.rolls.length>24?` … +${h.rolls.length-24}`:''}</small></span><b>{h.total}</b></button><div className="row-actions"><button onClick={()=>repeatRoll(h)}>Repetir</button><button aria-label={`Remover rolagem ${h.expression}`} onClick={()=>run(()=>library.current!.removeHistory(h.id))}>×</button></div></article>)}{visibleHistoryCount<state.history.length&&<button className="load-more" onClick={()=>setVisibleHistoryCount(count=>count+100)}>Mostrar mais rolagens</button>}</>}</main>}
+    {screen==='history'&&<main className="list-screen" ref={restoreScroll('history')} onScroll={event=>{screenScroll.current.history=event.currentTarget.scrollTop;}}><div className="section-heading"><h1>Histórico</h1><button disabled={!state.history.length} onClick={()=>{if(confirm('Limpar todo o histórico?'))run(()=>library.current!.clearHistory());}}>Limpar</button></div>{state.history.length===0?<div className="empty-state">As rolagens aparecerão aqui.</div>:<>{state.history.slice(0,visibleHistoryCount).map(h=><article className="history-row" key={h.id}><button className="history-details" onClick={()=>setResult(h)} aria-label={`Ver detalhes de ${h.expression}`}><span><time>{new Date(h.createdAt).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</time>{h.scope&&<small>{rollDestinations[h.scope]}</small>}<strong>{h.label?`${h.label} · `:''}{h.expression}</strong><small>{h.rolls.slice(0,24).join(', ')}{h.rolls.length>24?` … +${h.rolls.length-24}`:''}</small></span><b>{h.total}</b></button><div className="row-actions"><button onClick={()=>repeatRoll(h)}>Repetir</button><button aria-label={`Remover rolagem ${h.expression}`} onClick={()=>run(()=>library.current!.removeHistory(h.id))}>×</button></div></article>)}{visibleHistoryCount<state.history.length&&<button className="load-more" onClick={()=>setVisibleHistoryCount(count=>count+100)}>Mostrar mais rolagens</button>}</>}</main>}
     {screen==='favorites'&&<main className="list-screen" ref={restoreScroll('favorites')} onScroll={event=>{screenScroll.current.favorites=event.currentTarget.scrollTop;}}><div className="section-heading"><h1>Arsenal</h1><button onClick={()=>openFavorite()}>+ Salvar rolagem</button></div><ArsenalBoundary onReset={()=>setScreen('dice')}>{state.favorites.length===0?<div className="empty-state">Salve uma rolagem para acessá-la com um toque.</div>:state.favorites.map(f=><article className="favorite-row" key={f.id}><button className="favorite-roll" onClick={()=>rollFavorite(f.id)}><ArsenalIconArt icon={f.icon??'sword'}/><span><strong>{f.name}</strong><small>{f.expression}</small></span></button><button aria-label={`Editar ${f.name}`} onClick={()=>openFavorite(f)}>Editar</button><button aria-label={`Remover ${f.name}`} onClick={()=>run(()=>library.current!.removeFavorite(f.id))}>×</button></article>)}</ArsenalBoundary></main>}
     <nav className="bottom-nav" aria-label="Áreas do Caroba Dice"><button className={screen==='dice'?'active':''} aria-current={screen==='dice'?'page':undefined} onClick={()=>setScreen('dice')}><span className="nav-icon" aria-hidden="true">◇</span><span>Dados</span></button><button className={screen==='history'?'active':''} aria-current={screen==='history'?'page':undefined} onClick={()=>setScreen('history')}><span className="nav-icon" aria-hidden="true">▤</span><span>Histórico</span></button><button className={screen==='favorites'?'active':''} aria-current={screen==='favorites'?'page':undefined} onClick={()=>setScreen('favorites')}><span className="nav-icon" aria-hidden="true">✦</span><span>Arsenal</span></button></nav>
     {dialog&&<DiceDialog title={dialogTitle(dialog)} onClose={()=>setDialog(null)}>
@@ -234,7 +283,7 @@ function App(){
       {dialog==='settings'&&<div className="dialog-body form"><label>Limite do histórico (20 a 5000)<input inputMode="numeric" type="number" min="20" max="5000" value={historyLimit} onChange={e=>setHistoryLimit(e.target.value)}/></label><label className="checkbox"><input type="checkbox" checked={haptics} onChange={e=>setHaptics(e.target.checked)}/> Vibração curta ao rolar (se disponível)</label><button className="primary" onClick={()=>{if(apply(()=>library.current!.setSettings({historyLimit:Number(historyLimit),haptics})))setDialog(null);}}>Salvar configurações</button><button className="secondary" onClick={async()=>{try{if(!navigator.storage?.persist)throw Error('Seu navegador não oferece esta opção aqui.');const granted=await navigator.storage.persist();setStorageMessage(granted?'Armazenamento persistente ativado.':'O navegador não concedeu armazenamento persistente. Exporte presets para backup.');}catch(e){setStorageMessage(message(e));}}}>Solicitar armazenamento persistente</button>{storageMessage&&<small>{storageMessage}</small>}</div>}
       {dialog==='importReview'&&importCandidate&&<div className="dialog-body form"><p>Arquivo validado: <strong>{importCandidate.presets} presets</strong> e <strong>{importCandidate.dice} dados</strong>.</p><p>A importação substituirá os presets e favoritos atuais. Histórico e configurações serão mantidos.</p><button className="primary" onClick={()=>{if(apply(()=>library.current!.importPresets(importCandidate.json))){setDialog(null);setScreen('dice');}}}>Importar</button></div>}
     </DiceDialog>}
-    {result&&<DiceDialog title="Resultado da rolagem" result onClose={()=>setResult(null)}><div className="result-content">{result.label&&<div className="result-label">{result.label}</div>}<div className="result-expression">{result.expression}</div><div className={`result-total ${String(result.total).length>8?'compact':''}`}>{result.total}</div>{result.parts&&result.parts.length>1?<div className="result-parts">{result.parts.map((part,index)=><div key={index}><strong>{part.expression}</strong><span>{part.rolls.join(', ')} → {part.total}</span></div>)}</div>:<div className="result-rolls">{result.rolls.join(', ')}</div>}</div><button className="result-close" data-initial-focus onClick={()=>setResult(null)}>Fechar</button></DiceDialog>}
+    {result&&<DiceDialog title="Resultado da rolagem" result onClose={()=>setResult(null)}><div className="result-content">{result.label&&<div className="result-label">{result.label}</div>}<div className="result-expression">{result.expression}</div>{result.scope&&<p className="result-recipient">{result.scope==='local'?'Só eu':result.scope==='gm'?'Só GM · Você e o GM':'Mesa · Participantes e Tela da Mesa'}</p>}<div className={`result-total ${String(result.total).length>8?'compact':''}`}>{result.total}</div>{result.parts&&result.parts.length>1?<div className="result-parts">{result.parts.map((part,index)=><div key={index}><strong>{part.expression}</strong><span>{part.rolls.join(', ')} → {part.total}</span></div>)}</div>:<div className="result-rolls">{result.rolls.join(', ')}</div>}</div><button className="result-close" data-initial-focus onClick={()=>setResult(null)}>Fechar</button></DiceDialog>}
     {!dialog&&error&&<button className="error-toast" role="alert" onClick={()=>setError('')}>{error} ×</button>}
   </div>;
 }
