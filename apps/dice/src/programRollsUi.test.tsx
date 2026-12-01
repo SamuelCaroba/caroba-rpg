@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { webcrypto } from 'node:crypto';
@@ -42,8 +42,8 @@ describe('resultados programados na interface',()=>{
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,80));});
     return host;
   }
-  const button=async(host:HTMLElement,label:string,contains=false)=>{
-    const found=[...host.querySelectorAll('button')].find(item=>contains?(item.textContent||'').includes(label):(item.textContent||'').trim()===label) as HTMLButtonElement|undefined;
+  const button=async(host:HTMLElement,label:string)=>{
+    const found=[...host.querySelectorAll('button')].find(item=>(item.textContent||'').trim()===label) as HTMLButtonElement|undefined;
     expect(found).toBeTruthy();
     await act(async()=>{found!.click();});
   };
@@ -61,8 +61,12 @@ describe('resultados programados na interface',()=>{
     await act(async()=>{host.querySelector('.result-overlay')!.dispatchEvent(new Event('pointerdown',{bubbles:true}));});
   };
   const card=(host:HTMLElement,sides:number)=>host.querySelector(`[role="button"][aria-label^="d${sides}, dado de ${sides} lados"]`) as HTMLDivElement;
+  const input=(host:HTMLElement)=>host.querySelector<HTMLInputElement>('input[placeholder="1, 1, 2"]')!;
+  const openOptions=async(host:HTMLElement,sides:number)=>{
+    await act(async()=>{card(host,sides).dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true}));});
+  };
 
-  it('programa 1, 1, 2 num d6 e entrega a sequência ao rolar',async()=>{
+  it('programa 1, 1, 2 num d6 e entrega a sequência sem indicador visual',async()=>{
     const host=await boot();
     await act(async()=>{host.querySelector<HTMLButtonElement>('[aria-label="Abrir menu"]')!.click();});
     await button(host,'Programar resultados');
@@ -70,45 +74,55 @@ describe('resultados programados na interface',()=>{
     expect(pick).toBeTruthy();
     await act(async()=>{pick.click();});
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Resultados na ordem');
-    await type(host.querySelector<HTMLInputElement>('input[placeholder="1, 1, 2"]')!,'1, 1, 2');
+    await type(input(host),'1, 1, 2');
     await button(host,'Salvar programação');
-    expect(card(host,6).querySelector('.die-programmed')?.textContent).toBe('1, 1, 2');
+
+    expect(host.querySelector('.die-programmed')).toBeNull();
+    expect(card(host,6).querySelector('.die-programmed')).toBeNull();
+    expect(card(host,6).getAttribute('aria-label')).not.toContain('programados');
+    expect(host.textContent).not.toContain('na fila');
+    expect(host.textContent).not.toContain('1, 1, 2');
 
     await roll(card(host,6));
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain('1d6');
     expect(host.querySelector('.result-total')?.textContent).toBe('1');
     await closeResult(host);
-    expect(card(host,6).querySelector('.die-programmed')?.textContent).toBe('1, 2');
+    expect(card(host,6).querySelector('.die-programmed')).toBeNull();
 
     await roll(card(host,6));
     expect(host.querySelector('.result-total')?.textContent).toBe('1');
     await closeResult(host);
-    expect(card(host,6).querySelector('.die-programmed')?.textContent).toBe('2');
+    expect(card(host,6).getAttribute('aria-label')).not.toContain('programados');
 
     await roll(card(host,6));
     expect(host.querySelector('.result-total')?.textContent).toBe('2');
     await closeResult(host);
-    expect(card(host,6).querySelector('.die-programmed')).toBeNull();
-    expect(store.state?.history).toHaveLength(3);
+    expect(host.querySelector('.die-programmed')).toBeNull();
     expect(store.state?.history.map(entry=>entry.rolls[0])).toEqual([2,1,1]);
+
+    await openOptions(host,6);
+    await button(host,'Programar resultados');
+    expect(input(host).value).toBe('');
   });
 
   it('recusa resultado fora do dado e permite limpar a fila',async()=>{
     const host=await boot();
-    const openOptions=async()=>{
-      await act(async()=>{card(host,4).dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true}));});
-    };
-    await openOptions();
+    await openOptions(host,4);
     await button(host,'Programar resultados');
-    await type(host.querySelector<HTMLInputElement>('input[placeholder="1, 1, 2"]')!,'5');
+    await type(input(host),'5');
     await button(host,'Salvar programação');
     expect(host.querySelector('.dice-dialog-error')?.textContent).toContain('1 a 4');
-    await type(host.querySelector<HTMLInputElement>('input[placeholder="1, 1, 2"]')!,'4, 3');
+    await type(input(host),'4, 3');
     await button(host,'Salvar programação');
-    expect(card(host,4).querySelector('.die-programmed')?.textContent).toBe('4, 3');
-    await openOptions();
-    await button(host,'Programar resultados',true);
+    expect(host.querySelector('.die-programmed')).toBeNull();
+    expect(host.textContent).not.toContain('na fila');
+    await openOptions(host,4);
+    await button(host,'Programar resultados');
+    expect(input(host).value).toBe('4, 3');
     await button(host,'Limpar fila');
-    expect(card(host,4).querySelector('.die-programmed')).toBeNull();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    await openOptions(host,4);
+    await button(host,'Programar resultados');
+    expect(input(host).value).toBe('');
   });
 });

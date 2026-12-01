@@ -49,7 +49,7 @@ function App(){
   const [itemId,setItemId]=useState(''),[editingFavorite,setEditingFavorite]=useState<FavoriteRoll|'new'|null>(null),[result,setResult]=useState<HistoryEntry|null>(null);
   const [editingDice,setEditingDice]=useState(false);
   const [quantityText,setQuantityText]=useState('1'),[modifierText,setModifierText]=useState('+0');
-  const [planned,setPlanned]=useState<Record<string,number[]>>({}),[programText,setProgramText]=useState('');
+  const [programText,setProgramText]=useState('');
   const [visibleHistoryCount,setVisibleHistoryCount]=useState(100);
   const [dieForm,setDieForm]=useState<DieFormState>(emptyDie),[presetName,setPresetName]=useState(''),[copyPreset,setCopyPreset]=useState(false);
   const storedPreview=useDieImage(dialog==='editDie'&&!chosenImage?dieForm.imageId:undefined,loadImage);
@@ -146,13 +146,6 @@ function App(){
   useEffect(()=>{if(window.parent!==window)window.parent.postMessage({source:'caroba-dice',type:'navigation',screen},location.origin);},[screen]);
   function run<T>(fn:()=>T):T|undefined {try{setError('');const value=fn();void library.current?.flush().catch(e=>setError(message(e)));return value;}catch(e){setError(message(e));return undefined;}}
   function apply(fn:()=>void):boolean {try{setError('');fn();void library.current?.flush().catch(e=>setError(message(e)));return true;}catch(e){setError(message(e));return false;}}
-  function syncPlanned(){
-    const lib=library.current;if(!lib)return;
-    const current=lib.getState(),preset=current.presets.find(p=>p.id===current.activePresetId),next:Record<string,number[]>={};
-    for(const item of preset?.dice??[]){const faces=lib.programmedRolls(item.id);if(faces.length)next[item.id]=faces;}
-    setPlanned(next);
-  }
-  useEffect(()=>{syncPlanned();},[state]);
   function close(){setDialog(null);setResult(null);}
   function requestRoomRoll(terms:DiceInput[],label:string|undefined,destination:'table'|'gm'){
     if(!roomConnectedRef.current||window.parent===window){setError('Sala desconectada. Aguarde a reconexão.');return;}
@@ -204,17 +197,17 @@ function App(){
   function openProgram(id:string){
     const item=active?.dice.find(d=>d.id===id);
     if(!item)return;
-    setError('');setItemId(id);setProgramText(formatProgrammedRolls(planned[id]??[]));setDialog('program');
+    setError('');setItemId(id);setProgramText(formatProgrammedRolls(library.current?.programmedRolls(id)??[]));setDialog('program');
   }
   function saveProgram(){
     if(!selectedDefinition)return;
     const faces=run(()=>library.current!.programRolls(itemId,parseProgrammedRolls(programText,selectedDefinition.sides)));
     if(!faces)return;
-    syncPlanned();setDialog(null);
+    setDialog(null);
   }
   function clearProgram(){
     if(!apply(()=>library.current!.clearProgrammedRolls(itemId)))return;
-    syncPlanned();setProgramText('');setDialog(null);
+    setProgramText('');setDialog(null);
   }
   async function saveDie(){
     if(dialog==='addDie'){
@@ -265,7 +258,7 @@ function App(){
     {screen==='dice'&&<>
       {editingDice&&<div className="reorder-banner"><span>Toque em um dado para personalizar.</span><button onClick={()=>{setEditingDice(false);menuButton.current?.focus();}}>Concluir</button></div>}
       {reorder&&<div className="reorder-banner"><span>Segure e arraste um dado para mudar a ordem. Segure e solte para ver outras opções.</span><button onClick={()=>setReorder(false)}>Concluir</button></div>}
-      <main className="dice-scroll" ref={restoreScroll('dice')} onScroll={event=>{screenScroll.current.dice=event.currentTarget.scrollTop;}}><div className="dice-grid">{active.dice.map((item,index)=>{const definition=state.definitions.find(d=>d.id===item.definitionId);return definition&&<DieCard key={item.id} item={item} definition={definition} index={index} reorder={reorder} dropIndex={dropIndex} onRoll={editingDice?openEdit:rollItem} editing={editingDice} onOptions={openOptions} programmed={planned[item.id]} onMove={(id,to)=>run(()=>library.current!.moveItem(id,to))} onDropHint={setDropIndex} loadImage={loadImage}/>;})}</div>
+      <main className="dice-scroll" ref={restoreScroll('dice')} onScroll={event=>{screenScroll.current.dice=event.currentTarget.scrollTop;}}><div className="dice-grid">{active.dice.map((item,index)=>{const definition=state.definitions.find(d=>d.id===item.definitionId);return definition&&<DieCard key={item.id} item={item} definition={definition} index={index} reorder={reorder} dropIndex={dropIndex} onRoll={editingDice?openEdit:rollItem} editing={editingDice} onOptions={openOptions} onMove={(id,to)=>run(()=>library.current!.moveItem(id,to))} onDropHint={setDropIndex} loadImage={loadImage}/>;})}</div>
         {active.dice.length===0&&<div className="empty-state"><strong>Preset vazio</strong><p>Adicione um dado para começar.</p><button onClick={openAdd}>+ Adicionar dado</button></div>}
       </main>
       <footer className="roll-controls"><div className="control"><label htmlFor="quantity">Quantidade</label><div className="stepper"><button aria-label="Diminuir quantidade" onClick={()=>setQuantityText(String(Math.max(1,Number(quantityText||1)-1)))}>−</button><input id="quantity" inputMode="numeric" type="text" value={quantityText} onChange={e=>{if(/^\d*$/.test(e.target.value))setQuantityText(e.target.value);}} onBlur={()=>setQuantityText(String(Math.max(1,Math.min(MAX_QUANTITY,Number(quantityText)||1))))}/><button aria-label="Aumentar quantidade" onClick={()=>setQuantityText(String(Math.min(MAX_QUANTITY,Number(quantityText||1)+1)))}>+</button></div></div><div className="control"><label htmlFor="modifier">Modificador</label><div className="stepper"><button aria-label="Diminuir modificador" onClick={()=>setModifierText(signed(Math.max(-MAX_MODIFIER,Number(modifierText||0)-1)))}>−</button><input id="modifier" inputMode="numeric" type="text" value={modifierText} onChange={e=>{if(/^[+-]?\d*$/.test(e.target.value))setModifierText(e.target.value);}} onFocus={e=>e.target.select()} onBlur={()=>setModifierText(signed(Math.max(-MAX_MODIFIER,Math.min(MAX_MODIFIER,Number(modifierText)||0))))}/><button aria-label="Aumentar modificador" onClick={()=>setModifierText(signed(Math.min(MAX_MODIFIER,Number(modifierText||0)+1)))}>+</button></div></div></footer>
@@ -302,15 +295,15 @@ function App(){
         <button className="secondary" onClick={()=>setDialog(null)}>Concluir</button>
       </div>}
       {dialog==='existingDie' &&<div className="dialog-body preset-list">{state.definitions.map(d=><button key={d.id} onClick={()=>{if(run(()=>library.current!.addExistingDie(d.id))){setDialog(null);}}}><span>✦</span>{d.name}<small>d{d.sides}</small></button>)}</div>}
-      {dialog==='options'&&selectedItem&&selectedDefinition&&<div className="dialog-body option-list"><p className="option-subtitle">{selectedItem.name||selectedDefinition.name} · d{selectedDefinition.sides}</p><button onClick={()=>openEdit(itemId)}>Editar</button><button onClick={()=>openProgram(itemId)}>Programar resultados{planned[itemId]?.length?` · ${planned[itemId].length} na fila`:''}</button><button onClick={()=>{setDialog(null);setEditingDice(false);setReorder(true);}}>Mover arrastando</button><button className="danger" onClick={()=>{run(()=>library.current!.removeItem(itemId));setDialog(null);}}>Remover do preset</button></div>}
-      {dialog==='programPicker'&&<div className="dialog-body preset-list">{active.dice.length===0?<p>Adicione um dado ao preset para programar resultados.</p>:active.dice.map(item=>{const definition=state.definitions.find(d=>d.id===item.definitionId),queue=planned[item.id];return definition&&<button key={item.id} onClick={()=>openProgram(item.id)}><span>◇</span>{item.name||definition.name}<small>d{definition.sides}{queue?.length?` · ${queue.length} na fila`:''}</small></button>;})}</div>}
+      {dialog==='options'&&selectedItem&&selectedDefinition&&<div className="dialog-body option-list"><p className="option-subtitle">{selectedItem.name||selectedDefinition.name} · d{selectedDefinition.sides}</p><button onClick={()=>openEdit(itemId)}>Editar</button><button onClick={()=>openProgram(itemId)}>Programar resultados</button><button onClick={()=>{setDialog(null);setEditingDice(false);setReorder(true);}}>Mover arrastando</button><button className="danger" onClick={()=>{run(()=>library.current!.removeItem(itemId));setDialog(null);}}>Remover do preset</button></div>}
+      {dialog==='programPicker'&&<div className="dialog-body preset-list">{active.dice.length===0?<p>Adicione um dado ao preset para programar resultados.</p>:active.dice.map(item=>{const definition=state.definitions.find(d=>d.id===item.definitionId);return definition&&<button key={item.id} onClick={()=>openProgram(item.id)}><span>◇</span>{item.name||definition.name}<small>d{definition.sides}</small></button>;})}</div>}
       {dialog==='program'&&selectedItem&&selectedDefinition&&<div className="dialog-body form">
         <p className="option-subtitle">{selectedItem.name||selectedDefinition.name} · d{selectedDefinition.sides}</p>
         <label>Resultados na ordem<input data-initial-focus autoComplete="off" value={programText} onChange={e=>setProgramText(e.target.value)} placeholder="1, 1, 2"/></label>
         <small>Separe por vírgula, espaço ou linha. Use 3x1 para repetir o mesmo resultado. A fila é usada uma rolagem por vez; ao acabar, o dado volta a ser sorteado.</small>
         <p>Vale apenas para “Só eu”. Em Mesa ou Só GM quem sorteia é o servidor.</p>
         <button className="primary" onClick={saveProgram}>Salvar programação</button>
-        {planned[itemId]?.length?<button className="secondary" onClick={clearProgram}>Limpar fila</button>:null}
+        <button className="secondary" onClick={clearProgram}>Limpar fila</button>
       </div>}
       {dialog==='createPreset'&&<div className="dialog-body form"><label>Nome do preset<input data-initial-focus maxLength={80} value={presetName} onChange={e=>setPresetName(e.target.value)} placeholder="Meu RPG"/></label><label className="checkbox"><input type="checkbox" checked={copyPreset} onChange={e=>setCopyPreset(e.target.checked)}/> Copiar dados do preset atual</label><button className="primary" onClick={()=>{const id=run(()=>library.current!.createPreset(presetName,copyPreset));if(id){setDialog(null);setScreen('dice');}}}>Criar preset</button></div>}
       {dialog==='editPreset'&&<div className="dialog-body form"><label>Nome<input data-initial-focus maxLength={80} value={presetName} onChange={e=>setPresetName(e.target.value)}/></label><button className="primary" onClick={()=>{if(apply(()=>library.current!.renamePreset(active.id,presetName)))setDialog(null);}}>Salvar nome</button><p>Para editar um dado, segure-o. A ordem pode ser alterada no menu Reorganizar dados.</p><button className="danger" disabled={state.presets.length===1} onClick={()=>{if(confirm(`Excluir o preset ${active.name}? Os dados em outros presets serão mantidos.`)){if(apply(()=>library.current!.deletePreset(active.id)))setDialog(null);}}}>Excluir preset</button></div>}

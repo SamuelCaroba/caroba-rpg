@@ -24,8 +24,3 @@ export function parseProgrammedRolls(source:string,sides:number):number[]{
 }
 
 export function formatProgrammedRolls(faces:number[]):string{return faces.join(', ');}
-
-export function compactProgrammedRolls(faces:number[]):string{
-  const visible=faces.slice(0,3).join(', ');
-  return faces.length>3?`${visible}…`:visible;
-}

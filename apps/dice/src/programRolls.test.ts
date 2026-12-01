@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DiceEngine, DiceLibrary, MAX_QUANTITY, type DiceRepository, type DiceState } from '@caroba/dice-core';
-import { compactProgrammedRolls, formatProgrammedRolls, parseProgrammedRolls } from './programRolls';
+import { formatProgrammedRolls, parseProgrammedRolls } from './programRolls';
 
 class MemoryRepository implements DiceRepository {
   data:DiceState|null=null;
@@ -34,10 +34,9 @@ describe('resultados programados na fila',()=>{
     expect(()=>parseProgrammedRolls('1, dois',6)).toThrow();
     expect(()=>parseProgrammedRolls(`1 ${MAX_QUANTITY+1}x1`,6)).toThrow();
   });
-  it('formata a fila para reabrir a edição e para o selo do cartão',()=>{
+  it('formata a fila para reabrir a edição sem indicador visual',()=>{
     expect(formatProgrammedRolls([1,1,2])).toBe('1, 1, 2');
-    expect(compactProgrammedRolls([1,1,2])).toBe('1, 1, 2');
-    expect(compactProgrammedRolls([1,2,3,4])).toBe('1, 2, 3…');
+    expect(formatProgrammedRolls([])).toBe('');
   });
 });
 

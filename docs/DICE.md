@@ -22,7 +22,7 @@ No **Arsenal**, cada item salvo tem nome, ícone e até 16 linhas de dados. Toqu
 
 ## Resultados programados
 
-Na aba **Dados**, abra o menu ⋮ → **Programar resultados** (ou segure um dado → **Programar resultados**) e digite a ordem das próximas rolagens daquele dado. `1, 1, 2` faz um d2 cair 1, depois 1, depois 2. Separe por vírgula, espaço ou linha; `3x1` repete o resultado três vezes. A fila é consumida uma rolagem por vez (quantidade 2 usa dois resultados), o selo no cartão mostra o que falta e, quando termina, o dado volta ao sorteio criptográfico.
+Na aba **Dados**, abra o menu ⋮ → **Programar resultados** (ou segure um dado → **Programar resultados**) e digite a ordem das próximas rolagens daquele dado. `1, 1, 2` faz um d2 cair 1, depois 1, depois 2. Separe por vírgula, espaço ou linha; `3x1` repete o resultado três vezes. A fila é consumida uma rolagem por vez (quantidade 2 usa dois resultados) e, quando termina, o dado volta ao sorteio criptográfico. Nenhum indicador aparece na grade: a sequência só é vista dentro do próprio diálogo de programação.
 
 A fila vale enquanto o Dice estiver aberto e apenas para o destino **Só eu**. Em **Mesa** ou **Só GM** a rolagem continua sendo sorteada pelo servidor, para não furar a validação das salas. Remover o dado do preset ou importar outro conjunto de presets limpa a fila.
 
