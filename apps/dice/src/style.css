@@ -94,3 +94,4 @@
 
 
 .roll-destination{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 13px;border-bottom:1px solid #555;color:#ddd;font-size:13px}.roll-destination select{min-height:44px;min-width:104px;padding:5px 9px;background:#404040;color:#eee;border:1px solid #777}.result-recipient{margin:8px 0 0;color:#ddd;font-size:13px}
+.die-programmed{position:absolute;top:1px;right:1px;max-width:calc(100% - 2px);padding:1px 7px;border-radius:9px;background:#e8c96f;color:#222;font-size:11px;font-weight:700;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}

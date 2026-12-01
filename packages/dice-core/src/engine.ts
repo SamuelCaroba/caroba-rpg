@@ -17,12 +17,15 @@ export class CryptoRandomSource implements RandomSource {
 }
 export class DiceEngine {
   constructor(private random:RandomSource=new CryptoRandomSource()){}
-  rollDice(input:DiceInput):RollResult {
+  rollDice(input:DiceInput,planned:number[]=[]):RollResult {
     const {sides,quantity,modifier}=validateDiceInput(input);
+    if(planned.length>quantity)throw Error('Resultados programados excedem a quantidade desta rolagem.');
+    for(const face of planned)if(!Number.isSafeInteger(face)||face<1||face>sides)throw Error(`Resultado programado inválido: use 1 a ${sides}.`);
     const rolls:number[]=[];
     const threshold=Math.floor(UINT32_RANGE/sides)*sides;
     let total=modifier;
     for(let i=0;i<quantity;i++) {
+      if(i<planned.length){const face=planned[i];rolls.push(face);total+=face;continue;}
       let value:number;
       do { value=this.random.uint32(); } while(value>=threshold);
       const face=(value%sides)+1;

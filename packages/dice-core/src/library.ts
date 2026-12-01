@@ -1,7 +1,7 @@
 import { DiceEngine, secureRandomValues } from './engine.js';
 import { exportPresetBundle, parsePresetBundle } from './importExport.js';
 import { formatFavoriteExpression, parseExpression, validateDiceInput } from './parser.js';
-import { CLASSIC_SIDES, type ArsenalIcon, type DiceAppearance, type DiceInput, type DicePreset, type DiceRepository, type DiceSettings, type DiceState, type DieDefinition, type DieIcon, type DieVisual, type FavoriteRoll, type HistoryEntry, type PresetDie, type RollResult, type RollScope } from './types.js';
+import { CLASSIC_SIDES, MAX_QUANTITY, type ArsenalIcon, type DiceAppearance, type DiceInput, type DicePreset, type DiceRepository, type DiceSettings, type DiceState, type DieDefinition, type DieIcon, type DieVisual, type FavoriteRoll, type HistoryEntry, type PresetDie, type RollResult, type RollScope } from './types.js';
 
 const colors=['#ef8076','#ebb969','#76bec3','#83bca2','#a891dc','#74a9e8','#d38dc2'];
 export function newId():string {
@@ -31,6 +31,7 @@ export class DiceLibrary {
   private pending:StateChange[]=[];
   private conflict:Error|null=null;
   private engine=new DiceEngine();
+  private programmed=new Map<string,number[]>();
   private constructor(private repository:DiceRepository,private state:DiceState){}
   static async create(repository:DiceRepository):Promise<DiceLibrary>{
     const loaded=await repository.load();
@@ -183,6 +184,7 @@ export class DiceLibrary {
   }
   removeItem(id:string){
     this.item(id);
+    this.programmed.delete(id);
     const preset=this.active();
     this.changePreset(preset,{...preset,dice:preset.dice.filter(d=>d.id!==id)});
   }
@@ -247,7 +249,33 @@ export class DiceLibrary {
     for(const term of terms){const faces=result.rolls.slice(offset,offset+term.quantity);if(faces.some(face=>!Number.isInteger(face)||face<1||face>term.sides))throw Error('Resultado compartilhado inválido.');offset+=term.quantity;}
     return this.record(result,label,scope);
   }
-  rollItem(id:string,quantity:number,modifier:number):HistoryEntry{const item=this.item(id),die=this.definition(item.definitionId);const result=this.engine.rollDice({sides:die.sides,quantity,modifier});return this.record(result,item.name||die.name);}
+  programRolls(id:string,faces:number[]):number[]{
+    const item=this.item(id),die=this.definition(item.definitionId);
+    if(!Array.isArray(faces)||faces.length<1)throw Error('Programe pelo menos um resultado.');
+    if(faces.length>MAX_QUANTITY)throw Error(`Programe até ${MAX_QUANTITY} resultados.`);
+    const planned=faces.map(face=>{
+      if(!Number.isSafeInteger(face)||face<1||face>die.sides)throw Error(`Resultado programado inválido: use 1 a ${die.sides}.`);
+      return face;
+    });
+    this.programmed.set(id,planned);
+    return [...planned];
+  }
+  programmedRolls(id:string):number[]{return [...(this.programmed.get(id)??[])];}
+  clearProgrammedRolls(id:string){this.programmed.delete(id);}
+  private takeProgrammed(id:string,quantity:number):number[]{
+    const planned=this.programmed.get(id)??[];
+    if(!planned.length)return [];
+    const used=planned.slice(0,quantity);
+    if(used.length>=planned.length)this.programmed.delete(id);
+    else this.programmed.set(id,planned.slice(used.length));
+    return used;
+  }
+  rollItem(id:string,quantity:number,modifier:number,useProgrammed=true):HistoryEntry{
+    const item=this.item(id),die=this.definition(item.definitionId);
+    validateDiceInput({sides:die.sides,quantity,modifier});
+    const result=this.engine.rollDice({sides:die.sides,quantity,modifier},useProgrammed?this.takeProgrammed(item.id,quantity):[]);
+    return this.record(result,item.name||die.name);
+  }
   rollExpression(expression:string,label?:string):HistoryEntry{return this.record(this.engine.roll(expression),label);}
   private rollTerms(terms:DiceInput[],label?:string):HistoryEntry{
     return this.record(this.engine.rollTerms(terms),label);
@@ -274,6 +302,7 @@ export class DiceLibrary {
   importPresets(json:string){
     const {definitions,presets,activePresetId,favorites}=parsePresetBundle(json);
     const before={definitions:this.state.definitions,presets:this.state.presets,favorites:this.state.favorites};
+    this.programmed.clear();
     this.change(state=>{
       if(!sameValue(state.definitions,before.definitions)||!sameValue(state.presets,before.presets)||!sameValue(state.favorites,before.favorites)){
         throw new DiceConflict('A coleção de presets e favoritos');

@@ -20,6 +20,12 @@ O menu ⋮ reúne presets, edição, criação, dados personalizados, reorganiza
 
 No **Arsenal**, cada item salvo tem nome, ícone e até 16 linhas de dados. Toque no ícone para trocá-lo ou no desenho do dado para escolher outro tipo já criado. Cada linha possui quantidade e modificador; **Adicionar dado** combina linhas na mesma rolagem, com até 10.000 dados no total. Favoritos antigos com `NdX`, `NdX+Y` e `NdX-Y` continuam funcionando e podem ser editados nessa tela, sem `eval()`. Exemplos: `1d20+7`, `2d6+4`, `1d14000`. O histórico registra cada parte automaticamente no IndexedDB e pode ser repetido, removido ou limpo. O limite padrão é 500 entradas, ajustável de 20 a 5000 em Configurações. O navegador pode apagar dados locais quando o usuário limpa o armazenamento ou quando aplica políticas de espaço; use **Exportar presets** como backup. Configurações oferece uma solicitação opcional de armazenamento persistente quando o navegador permite.
 
+## Resultados programados
+
+Na aba **Dados**, abra o menu ⋮ → **Programar resultados** (ou segure um dado → **Programar resultados**) e digite a ordem das próximas rolagens daquele dado. `1, 1, 2` faz um d2 cair 1, depois 1, depois 2. Separe por vírgula, espaço ou linha; `3x1` repete o resultado três vezes. A fila é consumida uma rolagem por vez (quantidade 2 usa dois resultados), o selo no cartão mostra o que falta e, quando termina, o dado volta ao sorteio criptográfico.
+
+A fila vale enquanto o Dice estiver aberto e apenas para o destino **Só eu**. Em **Mesa** ou **Só GM** a rolagem continua sendo sorteada pelo servidor, para não furar a validação das salas. Remover o dado do preset ou importar outro conjunto de presets limpa a fila.
+
 ## Limites técnicos
 
 - Lados: **1 a 1.000.000.000**.
